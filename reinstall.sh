@@ -6,7 +6,7 @@
 # alpine 默认没有 bash，因此 shebang 用 sh，再 exec 切换到 bash
 
 set -eE
-confhome=https://raw.githubusercontent.com/bin456789/reinstall/main
+confhome=https://raw.githubusercontent.com/pkjoe88/reinstall/main
 confhome_cn=https://cnb.cool/bin456789/reinstall/-/git/raw/main
 # confhome_cn=https://www.ghproxy.cc/https://raw.githubusercontent.com/bin456789/reinstall/main
 
@@ -3542,6 +3542,10 @@ install_grub_win() {
     # 下载 grub
     info download grub
 
+    # 关闭快速启动：混合关机（关机再开机）会跳过一次性开机设定
+    # 2026-11-27 实测：正式跑重开机后仍进旧 Windows
+    reg add 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power' /v HiberbootEnabled /t REG_DWORD /d 0 /f || warn "关闭快速启动失败，请手动关闭快速启动后重跑"
+
     # https://wuyou.net/forum.php?mod=viewthread&tid=449379&extra=page%3D1&page=2
 
     # 2.14
@@ -3594,9 +3598,27 @@ install_grub_win() {
     # 有可能重定义到一个拉黑了部分 IP 的服务器
 
     # 换成 ftp.gnu.org?
-    is_in_china && grub_url=https://mirror.nju.edu.cn/gnu/grub/grub-$grub_ver-for-windows.zip ||
-        grub_url=https://mirrors.kernel.org/gnu/grub/grub-$grub_ver-for-windows.zip
-    curl -Lo $tmp/grub.zip $grub_url
+    # 候选镜像按顺序尝试：kernel.org 是 geoip 重定向，有时会指到不通的服务器
+    # 2026-11-27 实测连线逾时 5 次（curl 28），改加台湾 GNU 镜像备援
+    local grub_urls=()
+    if is_in_china; then
+        grub_urls+=(https://mirror.nju.edu.cn/gnu/grub/grub-$grub_ver-for-windows.zip)
+    else
+        grub_urls+=(https://mirrors.kernel.org/gnu/grub/grub-$grub_ver-for-windows.zip)
+    fi
+    grub_urls+=(https://mirror.twds.com.tw/gnu/grub/grub-$grub_ver-for-windows.zip)
+    grub_urls+=(https://mirror.ossplanet.net/gnu/grub/grub-$grub_ver-for-windows.zip)
+    local grub_url
+    local grub_ok=false
+    for grub_url in "${grub_urls[@]}"; do
+        if curl -Lo $tmp/grub.zip "$grub_url"; then
+            grub_ok=true
+            break
+        fi
+        warn "Failed to download grub from $grub_url, try next mirror"
+        rm -f $tmp/grub.zip
+    done
+    $grub_ok || error_and_exit "Failed to download grub"
     # unzip -qo $tmp/grub.zip
     7z x $tmp/grub.zip -o$tmp -r -y -xr!i386-efi -xr!locale -xr!themes -bso0
     grub_dir=$tmp/grub-$grub_ver-for-windows
@@ -3675,6 +3697,11 @@ install_grub_win() {
         bcdedit /set $id path \\g2ldr
         bcdedit /displayorder $id /addlast
         bcdedit /bootsequence $id /addfirst
+    fi
+
+    # 回读验证一次性开机是否写进去了，没写进去就大声警告（不要静默失败）
+    if ! bcdedit /enum {fwbootmgr} | grep -a -qi 'bootsequence'; then
+        warn "警告：未检测到 bootsequence（一次性开机），重开机可能仍进入旧系统；请确认快速启动已关闭，或手动执行 bcdedit /enum {fwbootmgr} 检查"
     fi
 }
 

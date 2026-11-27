@@ -2980,6 +2980,20 @@ get_link_file_size() {
     fi
 }
 
+# 比较本地文件大小与 URL 的 Content-Length
+# 返回 0 表示可跳过下载：大小一致，或无法获取期望大小但文件非空（后续 wiminfo 会校验，损坏的 ISO 会在挂载/读映像时报错）
+iso_file_matches_url_size() {
+    local file=$1 url=$2
+    local size expected
+    size=$(stat -c %s "$file" 2>/dev/null) || return 1
+    [ "$size" -gt 0 ] || return 1
+    expected=$(get_http_file_size "$url") || {
+        warn "Cannot get Content-Length for $url, reuse existing $file ($size bytes), will be verified by wiminfo later"
+        return 0
+    }
+    [ "$size" = "$expected" ]
+}
+
 pipe_extract() {
     # alpine busybox 自带 gzip，但官方版也许性能更好
     case "$img_type_warp" in
@@ -3095,6 +3109,37 @@ fill_zero() {
     local bytes
     bytes=$(blockdev --getsize64 "$dev")
     head -c "$bytes" /dev/zero >"$dev"
+}
+
+# 断点续装判断：同一次开机内重跑 /trans.sh 时，若分区与 ISO 都已就绪则跳过清盘
+# 任一证据不足就回全流程（安全默认）
+should_resume_windows_install() {
+    [ "$distro" = windows ] || return 1
+    [ -f /tmp/reinstall-resume ] || return 1
+    # installer 分区存在（标签 inst_*）
+    blkid | grep -q 'LABEL="inst_' || return 1
+    # ISO 已在 /os（上次运行挂载后未卸载）且大小一致
+    [ -f /os/windows.iso ] || return 1
+    iso_file_matches_url_size /os/windows.iso "$iso" || return 1
+    return 0
+}
+
+# 按 create_part 的固定布局恢复分区变量（不重新分区）
+restore_windows_part_devs() {
+    if is_efi; then
+        dev_efi="/dev/$(xda 1)"       #1 efi
+        dev_msr="/dev/$(xda 2)"       #2 msr
+        dev_os="/dev/$(xda 3)"        #3 os
+        dev_installer="/dev/$(xda 4)" #4 installer
+    else
+        dev_os="/dev/$(xda 1)"        #1 os
+        dev_installer="/dev/$(xda 2)" #2 installer
+    fi
+    [ -b "$dev_os" ] && [ -b "$dev_installer" ] || return 1
+    # 从现有 installer 分区读回标签（后续 windows-resize.bat 与 startnet.cmd 要用）
+    INSTALLER_PART_LABEL=$(blkid "$dev_installer" | grep -o 'LABEL="inst_[a-z0-9]*"' | cut -d'"' -f2)
+    [ -n "$INSTALLER_PART_LABEL" ] || return 1
+    return 0
 }
 
 create_part() {
@@ -6782,8 +6827,20 @@ get_intel_download_url() {
 
     # 将双引号替换成换行符，使每个链接占一行
     # intel 禁止了 wget 下载网页
-    wget -U curl/7.54.1 "$url" -O- | sed 's,",\n,g' |
-        grep -Eio -m1 "https://.+/$file_regex" | grep .
+    if wget -U curl/7.54.1 "$url" -O- | sed 's,",\n,g' |
+        grep -Eio -m1 "https://.+/$file_regex" | grep .; then
+        return 0
+    fi
+
+    # Intel 下载页改版后旧 id 会 302 到下载中心首页，页面里没有直链
+    # 已知版本直链备援（只修取网址，下载仍走 download_via_browser，不改下载方式）
+    warn "Cannot find download link on Intel page $id, try known direct link"
+    case "$id" in
+    # Win11 727998：31.3（2026-10-16），HEAD 302 确认文件存在
+    # Win10 18293：31.3，文件名、大小（38.8 MB）与 Win11 相同，推断为同一文件
+    727998 | 18293) echo https://downloadmirror.intel.com/923981/Wired_driver_31.3_x64.zip ;;
+    *) return 1 ;;
+    esac
 }
 
 apk_add_from_edge() {
@@ -6860,7 +6917,15 @@ install_windows() {
 
     apk add wimlib
 
-    download $iso /os/windows.iso
+    # 断点续装：ISO 已存在且大小一致时跳过下载
+    if [ -f /os/windows.iso ] && iso_file_matches_url_size /os/windows.iso "$iso"; then
+        info "Windows iso already exists with matching size, skip download"
+    else
+        rm -f /os/windows.iso /os/windows.iso.aria2
+        download $iso /os/windows.iso
+    fi
+    # 续装标记：同一次开机内重跑 /trans.sh 时可跳过清盘（见 should_resume_windows_install）
+    : > /tmp/reinstall-resume
     mount -o ro /os/windows.iso /iso
 
     sources_boot_wim=$(
@@ -8387,7 +8452,12 @@ EOF
 
     # 修改应答文件
     apk add xmlstarlet
-    download $confhome/windows.xml /tmp/autounattend.xml
+    # 断点续装：应答文件已存在且为合法 XML 时跳过下载
+    if [ -s /tmp/autounattend.xml ] && xmlstarlet val --well-formed /tmp/autounattend.xml >/dev/null 2>&1; then
+        info "windows.xml already exists, skip download"
+    else
+        download $confhome/windows.xml /tmp/autounattend.xml
+    fi
     locale=$(get_selected_image_prop 'Default Language')
     use_default_rdp_port=$(is_need_change_rdp_port && echo false || echo true)
 
@@ -9052,7 +9122,12 @@ trans() {
             install_fnos
             ;;
         *)
-            create_part
+            # 断点续装：分区与 ISO 已就绪时跳过清盘，否则全流程
+            if should_resume_windows_install && restore_windows_part_devs; then
+                info "Resume windows install, skip create_part"
+            else
+                create_part
+            fi
             mount_part_for_iso_installer
             case "$distro" in
             centos | almalinux | rocky | fedora | ubuntu | redhat) install_redhat_ubuntu ;;

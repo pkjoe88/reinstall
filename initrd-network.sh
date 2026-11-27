@@ -416,6 +416,20 @@ add_ipv4_static_dns() {
     echo "nameserver $ipv4_dns2" >>/etc/resolv.conf
 }
 
+# 公共 DNS 放最前面：DHCP 下发的 DNS 可能对部分域名返回空答案，导致下载失败
+# 2026-11-27 实测 tempdelivery.13376767.xyz 与 raw.githubusercontent.com 均解析失败
+prepend_public_dns() {
+    [ -f /etc/resolv.conf ] || return 0
+    grep -v '^nameserver 8.8.8.8$' /etc/resolv.conf | grep -v '^nameserver 1.1.1.1$' > /etc/resolv.conf.tmp || true
+    {
+        echo 'nameserver 8.8.8.8'
+        echo 'nameserver 1.1.1.1'
+        cat /etc/resolv.conf.tmp
+    } > /etc/resolv.conf
+    rm -f /etc/resolv.conf.tmp
+    log "Prepend public DNS 8.8.8.8 1.1.1.1"
+}
+
 add_ipv6_static_dns() {
     echo "nameserver $ipv6_dns1" >>/etc/resolv.conf
     echo "nameserver $ipv6_dns2" >>/etc/resolv.conf
@@ -684,6 +698,10 @@ if $ipv6_has_internet && ! $ipv6_has_internet_with_dns && $dhcpv6_or_slaac; then
 fi
 
 # TODO: 测试这个阶段的 slaac/dhcpv6 能不能自动获取 dns?
+
+# 不论 DHCP DNS 是否通过测试，都把公共 DNS 放最前面
+# （DHCP DNS 可能只对部分域名返回空答案，测试时测不出来）
+prepend_public_dns
 
 # 传参给 trans.start
 mkdir -p "/dev/netconf/$ethx"

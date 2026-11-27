@@ -1,0 +1,107 @@
+# reinstall fork 修改記錄
+
+基底：上游 bin456789/reinstall `main`，commit `d9ede3d`（2026-11-27）。
+Fork：`pkjoe88/reinstall`（需由阿達本人在 GitHub 按 Fork 後授權，Muse 才能推上去）。
+
+## 為什麼 fork
+
+2026-11-27 實裝 192.168.8.32（Windows to Windows，目標 Windows 11
+Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠從上游
+抓 `trans.sh`（`confhome` 寫死在 `reinstall.sh`，沒有參數可改），
+不 fork 的話改了也沒用，所以改版放在 fork。
+
+## 修改一覽
+
+### 1. GRUB 下載加台灣鏡像備援（`reinstall.sh`，`install_grub_win()`）
+
+- 改了什麼：下載 `grub-2.14-for-windows.zip`（EFI）／`grub-2.12-for-windows.zip`
+  （BIOS）時，依序嘗試多個鏡像：kernel.org（或 `--force-cn` 時的南大）
+  → `mirror.twds.com.tw` → `mirror.ossplanet.net`；全部失敗才報錯退出。
+- 為什麼：kernel.org 是 geoip 轉址，有時指到不通的鏡像站；2026-11-27
+  正式跑時連線逾時 5 次（curl 28，10 秒 connect timeout）。
+- 驗證：2026-11-27 以 `curl -I`／`curl -o /dev/null` 驗過四個網址都回
+  HTTP 200（2.14：15,922,047 bytes；2.12：12,734,736 bytes）。注意
+  ossplanet 的 2.14 用 HEAD 兩次只回 proxy CONNECT 行、沒回 200，
+  改用 GET 才回 200——檔案確實有，HEAD 行為異常而已。
+- 未實測：沒真的跑一次完整 stage 1 下載（下次重灌時驗）。
+
+### 2. 一次開機設定：關快速啟動＋回讀驗證（`reinstall.sh`，`install_grub_win()`）
+
+- 改了什麼：(a) stage 1 在 Windows 下先把快速啟動關掉
+  （`HiberbootEnabled` 設 0）；(b) 設好 `bootsequence` 後用
+  `bcdedit /enum {fwbootmgr}` 回讀，沒看到 `bootsequence` 就大聲警告。
+- 為什麼：2026-11-27 正式跑重開機後仍進舊 Windows，一次開機設定沒生效；
+  演練用 `shutdown /r` 都正常，懷疑是關機再開＋快速啟動跳過了一次開機設定。
+- 驗證：只讀了原始碼確認 `reg`、`bcdedit` 的呼叫方式與本檔既有寫法一致；
+  未實測（需下次重灌時看警告有沒有誤報、關快速啟動後是否正常進安裝環境）。
+
+### 3. 安裝環境 DNS：公共 DNS 放最前面（`initrd-network.sh`）
+
+- 改了什麼：網路設定完成後，把 `8.8.8.8`、`1.1.1.1` 寫到
+  `/etc/resolv.conf` 最前面（去重後再放，原有 DNS 留在後面）。
+- 為什麼：安裝環境的 DHCP DNS 對 `tempdelivery.13376767.xyz` 與
+  `raw.githubusercontent.com` 回空答案（aria2 errorCode=19），
+  ISO 與 `windows.xml` 下載都失敗。必須放最前面：musl 解析器拿到空答案
+  就不再試下一台 DNS；而且本檔既有的靜態 DNS 只有在測試失敗時才加，
+  本次是「部分域名壞掉」，測試測不出來，所以改成無條件前置。
+- 驗證：`trans.sh` 不重寫 `/etc/resolv.conf`，開機時修好就能撐過
+  `/trans.sh` 重跑（2026-11-27 實測：手動改的 resolv.conf 在重跑後仍在）。
+  未實測：沒跑過完整安裝環境驗證。
+
+### 4. 斷點續裝（`trans.sh`）
+
+- 改了什麼：
+  (a) ISO 下載前先比對：`/os/windows.iso` 已存在且大小與
+  `Content-Length` 一致就跳過下載；取不到期望大小時，只要檔案非空就先
+  沿用，後續 `wiminfo` 會校驗（損壞的 ISO 會在掛載／讀映像時報錯）。
+  (b) 主流程：同一次開機內重跑 `/trans.sh` 時，若 `/tmp/reinstall-resume`
+  標記存在、且有 `inst_*` 標籤的 installer 分割區、且 ISO 大小一致，
+  就跳過 `create_part`（不清盤），並按固定布局恢復分割區變數與
+  installer 標籤；任一證據不足就回全流程。
+  (c) `windows.xml` 已存在、非空且 `xmlstarlet val --well-formed` 通過
+  時跳過下載（後續的佔位符替換對已替換過的檔案是 no-op）。
+- 為什麼：原本重跑就是從頭來，`create_part` 先 `wipefs` 清整碟、ISO
+  一起清掉再重下（約 5 GB，2026-11-27 約 6 分鐘）。
+- 驗證：只讀了原始碼確認分割布局編號、標籤產生方式、`xda()` 與
+  `mount_part_for_iso_installer()` 的依賴。未實測：續裝路徑（跳過清盤、
+  恢復變數、跳過下載）需下次在安裝環境重跑時實測；`stat -c %s` 假設
+  BusyBox 支援（若不支援改用 `wc -c`）；`xmlstarlet val --well-formed`
+  的旗標寫法需實測確認。
+
+### 5. Intel NIC 驅動網址 fallback（`trans.sh`，`get_intel_download_url()`）
+
+- 改了什麼：抓 Intel 下載頁取直鏈失敗時，查已知直鏈表：
+  Win11（頁面 id `727998`）與 Win10（頁面 id `18293`）→
+  `https://downloadmirror.intel.com/923981/Wired_driver_31.3_x64.zip`
+  （31.3，2026-10-16）。只修「取網址」，下載仍走既有的
+  `download_via_browser` 流程。其他 id（如 RST）不在表裡，行為不變。
+- 為什麼：Intel 下載頁改版，舊網址 302 到下載中心首頁，頁面裡沒有
+  downloadmirror 連結，`grep` 無匹配就報錯停住（2026-11-27 實測，
+  Line 7418 return 1）。
+- 驗證：直鏈 HEAD 回 302 到小寫檔名（檔案存在）；直接跟隨下載回 403
+  （AWS WAF，證實仍須走瀏覽器下載）。Win10 的 31.3 檔名、大小
+  （38.8 MB）與 Win11 相同，推斷為同一檔案；該頁直鏈 ID 未能直接讀取
+  （Intel 擋 curl、頁面 JS 驅動），已在碼中註明。未實測下載與安裝。
+  另註：當天現場是另一條路——網卡為 I219-LM／I210，Windows 11 內建
+  就有驅動，現場直接跳過 Intel 驅動注入；本 fallback 是給下次備用。
+
+## 使用方式
+
+下次重灌時跑 fork 版的 `reinstall.bat`（會從
+`raw.githubusercontent.com/pkjoe88/reinstall/main` 抓 `reinstall.sh`，
+其餘檔案也走同一個 fork）。其餘用法與上游相同。
+
+## 回退方式
+
+fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
+（`bin456789/reinstall`）即可，什麼都不用改。
+
+## 已知限制
+
+- `confhome` 假設 fork 已建立為 `pkjoe88/reinstall`；尚未建立，需由
+  阿達本人在 GitHub 按 Fork 後授權。
+- geoip 判定為中國時，`reinstall.sh` 與 `reinstall.bat` 會把 confhome
+  換成上游 CN 鏡像／代理，fork 會被繞過（台灣不受影響）。
+- Fork 之後需跟著上游更新，否則會越差越遠。
+- 以上修改皆未經完整安裝實測：`bash -n` 與 shellcheck 也尚未跑過
+  （等授權套用後再補）。下次重灌是第一次實測。
