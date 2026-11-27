@@ -85,6 +85,19 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   另註：當天現場是另一條路——網卡為 I219-LM／I210，Windows 11 內建
   就有驅動，現場直接跳過 Intel 驅動注入；本 fallback 是給下次備用。
 
+### 6. 自訂首次開機腳本掛接（`trans.sh`，`modify_windows()`；新增 `windows-custom-setup.bat`）
+
+- 改了什麼：`modify_windows()` 在首次開機執行清單的最後加一格，下載
+  fork 倉庫根目錄的 `windows-custom-setup.bat`，排進 `bats`，首次開機
+  時由 `SetupComplete.cmd`（或開機群組原則，視映像狀態）自動執行
+  （SYSTEM 身分）。下載用 `grace=true`，失敗不中斷安裝、只警告跳過。
+  倉庫裡的 `windows-custom-setup.bat` 目前是佔位模板（只有註解＋範例
+  ＋自刪），內容以後再填。
+- 為什麼：上游沒有加自訂腳本的參數；阿達要一支自己專屬的無人值守
+  腳本，下次重灌時自動跑。分區自訂也能這樣解：首次開機的腳本跑
+  diskpart 縮 C: 建 D:（安裝流程本身的分區寫死，改不了）。
+- 驗證：`bash -n` 通過；未實測（需下次重灌時看腳本有沒有真的跑）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
@@ -103,5 +116,5 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - geoip 判定為中國時，`reinstall.sh` 與 `reinstall.bat` 會把 confhome
   換成上游 CN 鏡像／代理，fork 會被繞過（台灣不受影響）。
 - Fork 之後需跟著上游更新，否則會越差越遠。
-- 以上修改皆未經完整安裝實測：`bash -n` 與 shellcheck 也尚未跑過
-  （等授權套用後再補）。下次重灌是第一次實測。
+- 以上修改皆未經完整安裝實測：`bash -n` 已通過（reinstall.sh、
+  trans.sh、initrd-network.sh），shellcheck 未裝。下次重灌是第一次實測。

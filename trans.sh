@@ -3820,6 +3820,16 @@ EOF
         bats="$bats frpc\frpc.bat"
     fi
 
+    # 8. 使用者自訂首次開機腳本（fork 專屬）
+    #    windows-custom-setup.bat 放在 fork 倉庫根目錄，首次開機時由
+    #    SetupComplete.cmd 或開機群組原則自動執行（SYSTEM 身分）。
+    #    下載失敗不中斷安裝（grace=true），沒檔案就跳過。
+    if download "$confhome/windows-custom-setup.bat" "$os_dir/windows-custom-setup.bat" true true; then
+        bats="$bats windows-custom-setup.bat"
+    else
+        warn "custom setup script not found, skip"
+    fi
+
     if $use_gpo; then
         # 使用组策略
         scripts_ini=$(get_path_in_correct_case $os_dir/Windows/System32/GroupPolicy/Machine/Scripts/scripts.ini)
