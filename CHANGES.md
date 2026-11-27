@@ -92,18 +92,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   時由 `SetupComplete.cmd`（或開機群組原則，視映像狀態）自動執行
   （SYSTEM 身分）。下載用 `grace=true`，失敗不中斷安裝、只警告跳過。
 - 內容（2026-11-27 阿達指定，WinNTSetup「個人調整」風格；2026-11-27
-  晚間依 WinNTSetup 5.4.2 研究修正，詳見第 7 節）：右鍵加「命令提示符」、
-  去快捷方式小箭頭（空白圖示法）、禁更新後自動重啟、禁鎖定畫面、禁系統
-  還原、禁故障自動重啟、UAC 改提示靜音、禁 Defender（整套）、禁休眠、
-  禁 Windows Search、禁保留儲存空間、移除 OneDrive（刪安裝程式）；
-  使用者層級寫進 Default profile（新帳號首次登入即生效）：不用核取方塊
-  選取項目、顯示隱藏檔、顯示副檔名、顯示所有系統匣圖示、工作列小圖示
-  （TaskbarSi）、桌面顯示「我的電腦」、桌面小圖示、新建捷徑不加
-  「快捷方式」字樣。
-  沒做的：MergeIDE（換硬體才需要）、「啟動到桌面」（Win11 本來就進桌面）、
-  禁第一次登入動畫（Win8 專用，Win11 無效）、「關閉安裝後移除 USB 設備」
-  （查證後不是 WinNTSetup 的設定）、快速啟動欄／傳統選單／XP 風格工作列
-  按鈕（Win11 沒有這些東西）。
+  晚間先後依 WinNTSetup 5.4.2 研究與截圖逐項核對修正，詳見第 7、8 節）：
+  右鍵加「命令提示符」、禁下載檔案的安全警告、禁更新後自動重啟、禁第一
+  次登錄動畫、禁系統還原、禁故障自動重啟、UAC 改提示靜音、禁 Defender
+  （整套）、禁休眠、MergeIDE（開機驅動啟動值）、禁 Windows Search、禁保
+  留儲存空間、移除 OneDrive（刪安裝程式）；使用者層級寫進 Default profile
+  （新帳號首次登入即生效）：不用核取方塊選取項目、顯示副檔名、桌面顯示
+  「我的電腦」、啟動到桌面、新建捷徑不加「快捷方式」字樣。
+  沒做的：去快捷方式小箭頭、禁鎖定畫面、顯示隱藏檔、顯示所有系統匣圖示、
+  工作列小圖示、桌面小圖示（以上六項截圖上沒勾）；「關閉後安全移除 USB
+  設備」（有勾，但查不到它改什麼，見第 8 節）；快速啟動欄／傳統選單／
+  XP 風格工作列按鈕（Win11 沒有這些東西）。
 - 另修一個潛在 bug：舊版 bat 是 UTF-8 無 BOM，cmd 會用 cp950 解中文，
   右鍵選單的「命令提示符」會寫成亂碼；改版為 UTF-8 with BOM＋CRLF。
 - 為什麼：上游沒有加自訂腳本的參數；阿達要一支自己專屬的無人值守
@@ -142,18 +141,59 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (d) 去箭頭：shell32.dll,-50 在 Win11 上有時顯示黑方塊，改自製空白
   圖示：32x32 全透明 ICO（4286 bytes，base64 內嵌在 bat 裡，certutil
   還原到 %SystemRoot%\blank.ico），還原失敗才退回 shell32.dll,-50。
+  → 第 8 節更正：去箭頭截圖上沒勾，整個空白圖示做法已從 bat 拿掉。
   (e) 補四項使用者設定：AutoCheckSelect=0（截圖第一項，放大確認是
   「用核取方塊選取項目」）、EnableAutoTray=0（顯示所有系統匣圖示）、
   TaskbarSi=0（Win11 版工作列小圖示，24H2 不一定每次都吃）、
   Shell Icon Size=32（桌面小圖示，信心中等）。
+  → 第 8 節更正：後三項截圖上根本沒勾，已全部拿掉；「顯示隱藏檔」
+  （Hidden=1）同樣沒勾，也拿掉了。AutoCheckSelect=0 是對的，留著。
   (f) 刪「禁第一次登入動畫」（Win8 專用，Win11 無效）；系統還原補第 4 個值
   （CurrentVersion\SystemRestore 的 DisableSR）。
+  → 第 8 節更正：「禁第一次登錄動畫」截圖上有勾，寫回去了（bat 內附註
+  寫明 Win11 上沒作用）。系統還原第 4 個值是對的，留著。
   (g) 快速啟動欄、傳統選單、XP 風格工作列按鈕、「啟動到桌面」：Win11 沒有，
   不寫。「關閉安裝後移除 USB 設備」查證後不是 WinNTSetup 的設定，不寫。
+  → 第 8 節更正：「啟動到桌面」截圖上有勾，寫回去了（bat 內附註寫明
+  Win11 本來就進桌面）。「關閉後安全移除 USB 設備」有勾但仍查不到機制，
+  見第 8 節。
 - 驗證：bat 逐行讀過；內嵌 base64 解回來與原始 ICO 位元組一致（4286 bytes）；
   echo 行 5742 字元（cmd 上限 8191）；UTF-8 with BOM＋CRLF 已確認。
   未實測（需下次重灌時看腳本有沒有真的跑、效果對不對，特別是 Defender
   與 UAC 靜音）。
+
+### 8. 截圖逐項核對修正（2026-11-27 晚間，`windows-custom-setup.bat`）
+
+- 為什麼：阿達指出「去箭頭 我沒勾選吧」，並明訂「只要做我有勾選的就行」。
+  我把原始截圖（`workspace/user/media_library/image/3-1314d7c6.png`，
+  711x537）分左欄、右欄、系統區三區各放大 3 倍逐格判讀，結果第 6、7 節
+  的 bat 內容有六項是誤寫（截圖上沒勾）、四項是漏寫（截圖上有勾沒寫）。
+- 刪（截圖上沒勾，bat 誤寫）：
+  (a) 去快捷方式小箭頭（空白圖示法，整段拿掉，base64 也刪了）；
+  (b) 禁鎖定畫面（NoLockScreen）；
+  (c) 顯示隱藏檔案和資料夾（Hidden=1）；
+  (d) 顯示所有系統匣圖示（EnableAutoTray=0）；
+  (e) 工作列使用小圖示（TaskbarSi=0）；
+  (f) 桌面顯示小圖示（Shell Icon Size=32）。
+- 補（截圖上有勾，bat 漏寫）：
+  (a) 禁止下載檔案的安全警告（SaveZoneInformation=1）；
+  (b) 禁用第一次登錄動畫（EnableFirstLogonAnimation=0；Win8 的設定，
+  Win11 上沒作用，但有勾就照寫，bat 內附註說明）；
+  (c) 啟動到桌面（OpenAtLogon=0，寫進 Default profile；Win11 本來就進
+  桌面，但有勾就照寫，bat 內附註說明）；
+  (d) MergeIDE：五個開機驅動服務 Start=0（pciide、intelide、atapi、
+  storahci、iaStorV）。換硬體搬映像才需要，原機重灌寫了也無害；
+  完整版的 CriticalDeviceDatabase 裝置 ID 沒寫（查不到確切的裝置 ID 清單）。
+- 唯一沒做的已勾選項目：「關閉後安全移除 USB 設備」。網上查不到這個
+  選項背後改了什麼（WinNTSetup 研究與關鍵字搜尋都沒找到）；最可能的解釋
+  是 WinNTSetup 程式本身的行為（裝完退出安裝用 USB 隨身碟），不是寫入
+  Windows 的設定，而且這次重灌流程根本沒有 USB 安裝碟，所以沒得寫。
+  下次跑 WinNTSetup 時若勾它，裝完對照登錄檔差異就能確認它改了什麼。
+- 附註：研究頁面「WinNTSetup 設定研究」（artifact slug
+  `winntsetup-she-ding-yan-jiu`）的腳本修正段落是按誤讀寫的（去箭頭空白
+  圖示、補 TaskbarSi 等），已過時；bat 以本檔為準，頁面待修正。
+- 驗證：bat 逐行讀回；UTF-8 with BOM＋CRLF 已確認；刪項六項 grep 全數
+  不存在、補項全部存在。未實測（需下次重灌）。
 
 ## 使用方式
 
