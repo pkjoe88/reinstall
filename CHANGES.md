@@ -91,20 +91,69 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   fork 倉庫根目錄的 `windows-custom-setup.bat`，排進 `bats`，首次開機
   時由 `SetupComplete.cmd`（或開機群組原則，視映像狀態）自動執行
   （SYSTEM 身分）。下載用 `grace=true`，失敗不中斷安裝、只警告跳過。
-- 內容（2026-11-27 阿達指定，WinNTSetup「個人調整」風格）：右鍵加
-  「命令提示符」、去快捷方式小箭頭、禁更新後自動重啟、禁第一次登入
-  動畫、禁鎖定畫面、禁系統還原、禁故障自動重啟、禁 UAC、禁 Defender、
-  禁休眠、禁 Windows Search、禁保留儲存空間、移除 OneDrive；使用者
-  層級寫進 Default profile（新帳號首次登入即生效）：顯示隱藏檔、
-  顯示副檔名、桌面顯示「我的電腦」、新建捷徑不加「快捷方式」字樣。
-  沒做的：MergeIDE（換硬體才需要）、「啟動到桌面」（Win11 本來就進
-  桌面）、桌面小圖示與「關閉安裝後移除 USB 設備」（機制不確定，先不寫）、
-  截圖第一項（字看不清）。
+- 內容（2026-11-27 阿達指定，WinNTSetup「個人調整」風格；2026-11-27
+  晚間依 WinNTSetup 5.4.2 研究修正，詳見第 7 節）：右鍵加「命令提示符」、
+  去快捷方式小箭頭（空白圖示法）、禁更新後自動重啟、禁鎖定畫面、禁系統
+  還原、禁故障自動重啟、UAC 改提示靜音、禁 Defender（整套）、禁休眠、
+  禁 Windows Search、禁保留儲存空間、移除 OneDrive（刪安裝程式）；
+  使用者層級寫進 Default profile（新帳號首次登入即生效）：不用核取方塊
+  選取項目、顯示隱藏檔、顯示副檔名、顯示所有系統匣圖示、工作列小圖示
+  （TaskbarSi）、桌面顯示「我的電腦」、桌面小圖示、新建捷徑不加
+  「快捷方式」字樣。
+  沒做的：MergeIDE（換硬體才需要）、「啟動到桌面」（Win11 本來就進桌面）、
+  禁第一次登入動畫（Win8 專用，Win11 無效）、「關閉安裝後移除 USB 設備」
+  （查證後不是 WinNTSetup 的設定）、快速啟動欄／傳統選單／XP 風格工作列
+  按鈕（Win11 沒有這些東西）。
+- 另修一個潛在 bug：舊版 bat 是 UTF-8 無 BOM，cmd 會用 cp950 解中文，
+  右鍵選單的「命令提示符」會寫成亂碼；改版為 UTF-8 with BOM＋CRLF。
 - 為什麼：上游沒有加自訂腳本的參數；阿達要一支自己專屬的無人值守
   腳本，下次重灌時自動跑。分區自訂也能這樣解：首次開機的腳本跑
   diskpart 縮 C: 建 D:（安裝流程本身的分區寫死，改不了）。
 - 驗證：`bash -n` 通過（trans.sh）；bat 語法無法在 Linux 上驗證，
   靠逐行檢查。未實測（需下次重灌時看腳本有沒有真的跑、效果對不對）。
+
+### 7. WinNTSetup 5.4.2 研究修正（2026-11-27 晚間，`windows-custom-setup.bat`）
+
+- 查了什麼：WinNTSetup「個人調整」每一項背後實際改什麼（MSFN 官方討論串、
+  JFX 的 Defender.reg、INI 鍵名對照），以及網上現成的無人值守腳本有沒有
+  適合直接拿來用的。完整報告整理成頁面「WinNTSetup 設定研究」
+  （artifact slug `winntsetup-she-ding-yan-jiu`）。
+- 決策：不換別人的工具，繼續自己寫小批次；數值向 Sophia Script
+  （MIT，有 LTSC 2024 專版）與 Win11Debloat（MIT）對照。WinUtil 是互動式
+  GUI、UnattendedWinstall 是 answer file（不合 WinNTSetup 套映像的流程）、
+  Tiny11 授權未確認、WinHance 不可再散布、AtlasOS/ReviOS 是 GPL、中國
+  精簡 ISO 是未授權的改裝映像——都不採用。
+- 改了什麼（相對第 6 節初版）：
+  (a) Defender：只設 DisableAntiSpyware 在 24H2 上沒用，改整套
+  （DisableAntiVirus、TamperProtection=0、即時防護三值、原則兩值、
+  IFEO Debugger=NUL 擋 MpCmdRun/MsMpEng/smartscreen、WinDefend Start=4、
+  刪 SecurityHealth 開機項）。但首次開機才動手是盡力而為：Defender
+  已經在跑、竄改防護可能還原部分值。真正可靠的做法是離線改映像
+  （WinNTSetup 本身就是離線寫登錄檔），要在安裝環境裡編輯 Windows
+  登錄 hive（需 chntpw/hivex 之類工具，Alpine 安裝環境未驗證有沒有），
+  這次先不做；下次重灌後檢查 Defender 是不是真的停了。
+  (b) UAC：EnableLUA=0 改成提示靜音三件套（ConsentPromptBehaviorAdmin=0、
+  PromptOnSecureDesktop=0、EnableInstallerDetection=0）。全關會壞
+  Store/UWP，也可能壞首次登入（JFX 自己說過它造成重開機問題）；靜音版
+  效果一樣是點什麼都不跳提示。舊值留一行註解在 bat 裡，堅持全關可取消註解。
+  (c) OneDrive：跑 /uninstall 改成直接刪 OneDriveSetup.exe（System32＋
+  SysWOW64，takeown＋icacls＋del），再加 DisableFileSyncNGSC=1 原則。
+  這才是 WinNTSetup 的做法；/uninstall 是每使用者的，OOBE 仍會跑。
+  (d) 去箭頭：shell32.dll,-50 在 Win11 上有時顯示黑方塊，改自製空白
+  圖示：32x32 全透明 ICO（4286 bytes，base64 內嵌在 bat 裡，certutil
+  還原到 %SystemRoot%\blank.ico），還原失敗才退回 shell32.dll,-50。
+  (e) 補四項使用者設定：AutoCheckSelect=0（截圖第一項，放大確認是
+  「用核取方塊選取項目」）、EnableAutoTray=0（顯示所有系統匣圖示）、
+  TaskbarSi=0（Win11 版工作列小圖示，24H2 不一定每次都吃）、
+  Shell Icon Size=32（桌面小圖示，信心中等）。
+  (f) 刪「禁第一次登入動畫」（Win8 專用，Win11 無效）；系統還原補第 4 個值
+  （CurrentVersion\SystemRestore 的 DisableSR）。
+  (g) 快速啟動欄、傳統選單、XP 風格工作列按鈕、「啟動到桌面」：Win11 沒有，
+  不寫。「關閉安裝後移除 USB 設備」查證後不是 WinNTSetup 的設定，不寫。
+- 驗證：bat 逐行讀過；內嵌 base64 解回來與原始 ICO 位元組一致（4286 bytes）；
+  echo 行 5742 字元（cmd 上限 8191）；UTF-8 with BOM＋CRLF 已確認。
+  未實測（需下次重灌時看腳本有沒有真的跑、效果對不對，特別是 Defender
+  與 UAC 靜音）。
 
 ## 使用方式
 
