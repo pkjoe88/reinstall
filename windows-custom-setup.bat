@@ -7,6 +7,8 @@ REM 在首次登入之前跑）。
 REM
 REM 內容：只做 WinNTSetup「個人調整」截圖上勾選的項目
 REM （2026-11-27 逐項放大截圖核對，見 CHANGES.md 第 8 節）。
+REM 2026-11-30 另加阿達給的 4 個 .reg：UAC 全關、L2TP 過 NAT、
+REM 右鍵「管理員取得所有權」、SMB 訪客驗證（見 CHANGES.md 第 9 節）。
 REM 使用者層級的設定寫進 Default 使用者登錄檔，新帳號首次登入即生效。
 REM 跑完自行刪除。
 REM
@@ -42,14 +44,13 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v Dis
 REM 禁用系統故障時自動重啟
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\CrashControl" /v AutoReboot /t REG_DWORD /d 0 /f
 
-REM 使用者帳戶控制：不全關，改成「管理員自動允許、不跳提示、不切安全桌面」
-REM （EnableLUA=0 會壞 Store/UWP，也可能壞首次登入；JFX 自己說過它造成
-REM 重開機問題。效果：點什麼都不會再跳 UAC 提示。如堅持全關，取消下面
-REM 那行的註解。）
+REM 使用者帳戶控制：2026-11-30 阿達給了 DisableLUAC.reg，改成全關
+REM （EnableLUA=0）。提醒：全關會壞 Store/UWP，也可能影響首次登入；
+REM 這是他明確要的，提示靜音三件套留著無害。
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v PromptOnSecureDesktop /t REG_DWORD /d 0 /f
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v EnableInstallerDetection /t REG_DWORD /d 0 /f
-REM reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v EnableLUA /t REG_DWORD /d 0 /f
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v EnableLUA /t REG_DWORD /d 0 /f
 
 REM 禁用 Windows Defender（JFX Defender.reg 的做法，首次開機時盡力而為；
 REM 只設 DisableAntiSpyware 在 24H2 上沒用，整套才有機會。竄改防護若已
@@ -101,6 +102,32 @@ takeown /f "%SystemRoot%\SysWOW64\OneDriveSetup.exe" >nul 2>&1
 icacls "%SystemRoot%\SysWOW64\OneDriveSetup.exe" /grant SYSTEM:F >nul 2>&1
 del /f "%SystemRoot%\SysWOW64\OneDriveSetup.exe" >nul 2>&1
 reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OneDrive" /v DisableFileSyncNGSC /t REG_DWORD /d 1 /f
+
+REM L2TP VPN 過 NAT（2026-11-30 阿達給的 l2tp-nat.reg）：
+REM 允許 L2TP/IPsec 在 NAT 後面建立連線。
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\PolicyAgent" /v AssumeUDPEncapsulationContextOnSendRule /t REG_DWORD /d 2 /f
+
+REM 右鍵「管理員取得所有權」（2026-11-30 阿達給的 upload.reg）：
+REM 檔案、exe、資料夾右鍵都能一鍵 takeown＋授權給 administrators。
+REM 註：bat 裡 %%1 寫出來才是登錄檔裡的 %1。
+reg add "HKCR\*\shell\runas" /ve /t REG_SZ /d "管理員取得所有權" /f
+reg add "HKCR\*\shell\runas" /v NoWorkingDirectory /t REG_SZ /d "" /f
+reg add "HKCR\*\shell\runas\command" /ve /t REG_SZ /d "cmd.exe /c takeown /f \"%%1\" && icacls \"%%1\" /grant administrators:F" /f
+reg add "HKCR\*\shell\runas\command" /v IsolatedCommand /t REG_SZ /d "cmd.exe /c takeown /f \"%%1\" && icacls \"%%1\" /grant administrators:F" /f
+reg add "HKCR\exefile\shell\runas2" /ve /t REG_SZ /d "管理員取得所有權" /f
+reg add "HKCR\exefile\shell\runas2" /v NoWorkingDirectory /t REG_SZ /d "" /f
+reg add "HKCR\exefile\shell\runas2\command" /ve /t REG_SZ /d "cmd.exe /c takeown /f \"%%1\" && icacls \"%%1\" /grant administrators:F" /f
+reg add "HKCR\exefile\shell\runas2\command" /v IsolatedCommand /t REG_SZ /d "cmd.exe /c takeown /f \"%%1\" && icacls \"%%1\" /grant administrators:F" /f
+reg add "HKCR\Directory\shell\runas" /ve /t REG_SZ /d "管理員取得所有權" /f
+reg add "HKCR\Directory\shell\runas" /v NoWorkingDirectory /t REG_SZ /d "" /f
+reg add "HKCR\Directory\shell\runas\command" /ve /t REG_SZ /d "cmd.exe /c takeown /f \"%%1\" /r /d y && icacls \"%%1\" /grant administrators:F /t" /f
+reg add "HKCR\Directory\shell\runas\command" /v IsolatedCommand /t REG_SZ /d "cmd.exe /c takeown /f \"%%1\" /r /d y && icacls \"%%1\" /grant administrators:F /t" /f
+
+REM SMB 訪客驗證（2026-11-30 阿達給的 upload-0b87a133.reg）：
+REM 允許不安全的訪客登入、不強制簽章，連舊 NAS／無密碼分享用。
+REM 注意：這會降低 SMB 安全性，只在區網內用。
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" /v RequireSecuritySignature /t REG_DWORD /d 0 /f
+reg add "HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 1 /f
 
 REM ================= 2. 使用者層級（寫進 Default profile） =================
 REM 新帳號（root、Administrator）首次登入時繼承這些設定。

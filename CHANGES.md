@@ -195,6 +195,26 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：bat 逐行讀回；UTF-8 with BOM＋CRLF 已確認；刪項六項 grep 全數
   不存在、補項全部存在。未實測（需下次重灌）。
 
+### 9. 使用者提供的 4 個 .reg（2026-11-30，`windows-custom-setup.bat`）
+
+- 來源：阿達直接給的四個 .reg 檔（`DisableLUAC.reg`、`l2tp-nat.reg`、
+  `upload.reg`、`upload-0b87a133.reg`）。做法是轉成 `reg add` 寫進 bat，
+  不另外帶 .reg 檔（首次開機不用再下載檔案；.reg 是 UTF-16LE，
+  push 上 GitHub 也會被擋）。
+- 加了什麼：
+  (a) UAC 全關：`EnableLUA=0`（DisableLUAC.reg）。原本 bat 是故意只做
+  提示靜音（全關會壞 Store/UWP、可能影響首次登入），這次是阿達明確
+  給檔要全關，照做；提示靜音三件套留著無害。
+  (b) L2TP 過 NAT：`PolicyAgent\AssumeUDPEncapsulationContextOnSendRule=2`。
+  (c) 右鍵「管理員取得所有權」：`HKCR\*\shell\runas`、`HKCR\exefile\shell\runas2`、
+  `HKCR\Directory\shell\runas`，命令是 `takeown /f "%1" && icacls "%1" /grant
+  administrators:F`（資料夾版加 `/r /d y` 與 `/t`）。bat 裡寫 `%%1`
+  才會變成登錄檔裡的 `%1`。
+  (d) SMB 訪客驗證：`LanmanWorkstation\Parameters` 的
+  `RequireSecuritySignature=0`、`AllowInsecureGuestAuth=1`（連舊 NAS／
+  無密碼分享用；會降低 SMB 安全性，只在區網內用）。
+- 驗證：bat 逐行讀回；UTF-8 with BOM＋純 CRLF 已確認。未實測（需下次重灌）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
