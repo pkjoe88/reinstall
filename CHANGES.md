@@ -203,8 +203,10 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   push 上 GitHub 也會被擋）。
 - 加了什麼：
   (a) UAC 全關：`EnableLUA=0`（DisableLUAC.reg）。原本 bat 是故意只做
-  提示靜音（全關會壞 Store/UWP、可能影響首次登入），這次是阿達明確
-  給檔要全關，照做；提示靜音三件套留著無害。
+  提示靜音；這次是阿達明確給檔要全關，照做；提示靜音三件套留著無害。
+  註：全關只會擋 Store／UWP 打包式 App（微軟官方文件有寫），LTSC 沒
+  內建 Store 所以實際沒影響；「可能影響首次登入」是 JFX 單方面的說法，
+  未驗證，2026-11-30 已依阿達的實測經驗修正說法。
   (b) L2TP 過 NAT：`PolicyAgent\AssumeUDPEncapsulationContextOnSendRule=2`。
   (c) 右鍵「管理員取得所有權」：`HKCR\*\shell\runas`、`HKCR\exefile\shell\runas2`、
   `HKCR\Directory\shell\runas`，命令是 `takeown /f "%1" && icacls "%1" /grant

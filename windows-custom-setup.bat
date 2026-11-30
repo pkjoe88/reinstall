@@ -45,8 +45,9 @@ REM 禁用系統故障時自動重啟
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\CrashControl" /v AutoReboot /t REG_DWORD /d 0 /f
 
 REM 使用者帳戶控制：2026-11-30 阿達給了 DisableLUAC.reg，改成全關
-REM （EnableLUA=0）。提醒：全關會壞 Store/UWP，也可能影響首次登入；
-REM 這是他明確要的，提示靜音三件套留著無害。
+REM （EnableLUA=0）。註：全關只會擋 Store／UWP 打包式 App（微軟官方
+REM 文件有寫），LTSC 根本沒內建 Store，所以實際上沒影響；他之
+REM 前也是這樣裝，沒出過問題。提示靜音三件套留著無害。
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v PromptOnSecureDesktop /t REG_DWORD /d 0 /f
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v EnableInstallerDetection /t REG_DWORD /d 0 /f
