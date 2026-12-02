@@ -291,6 +291,16 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、函數定義與呼叫對照）；狀態機邏輯以 Python 模擬驗過（UPD2 3010 重開 1 次接 DRIVER、UPD1 552 不重開、UPD2 回 0 照樣重開、同一階段重開上限 2 次、狀態寫不進去卡住時重開 2 次後不重開直接往下）。VM 上沒有 PowerShell 與真 Windows，.ps1 語法解析、shutdown 實際重開、重開後排程任務接續都要等下次真機重灌驗。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §17。
 
+### 18. 每次開機自動登入 root（2026-12-02，`windows.xml`、`trans.sh`）
+
+- 為什麼：2026-12-02 乾淨重灌完成後，每次開機都要手動登入 root（RDP 登入），阿達要下次重灌後每次開機都自動登入 root，不用再手動登入。首次開機自動化本身是 SYSTEM 排程任務（不用登入也會跑），但進度條 UI 要在使用者桌面顯示、顯示語言 RunOnce 要在登入時跑，自動登入讓整套流程真正無人值守。
+- 改了什麼：
+  (a) `windows.xml` 的 specialize pass 新增 `Microsoft-Windows-Shell-Setup`／`AutoLogon`：`Username=root`、`Enabled=true`、`Password` 是 `%autologon_password%`（`PlainText=false`，base64）。不設 `LogonCount`：不設就是每次開機都自動登入；設了只會登入 N 次就停。不設 `Domain`：本機帳號、電腦名稱是自動產生的，省略 Domain 時 Windows 用本機電腦登入。AutoLogon 在 specialize、oobeSystem、auditSystem 三個 pass 都有效（Microsoft 文件），這裡放 specialize。
+  (b) `trans.sh` 的帳號密碼段：root（一般帳號）分支把 `%autologon_password%` 換成 stage-1 密碼的 base64（跟 `%user_password%` 同一個 `$password_base64`）；Administrator 分支用 xmlstarlet 刪掉 `//x:AutoLogon`（那條路沒有 root 帳號，留著會是壞掉的設定）。
+- 密碼與安全：AutoLogon 的密碼在應答檔裡是 base64（跟 UserAccounts 密碼同一個機制），裝完會快取在 `C:\Windows\Panther\Unattend.xml`（跟 UserAccounts 密碼一樣）。這是自動登入本來就有的特性。密碼不寫進任何 log 或文件，只存在應答檔與 Panther 快取裡。`LogonCount` 不設的風險：Microsoft 文件寫「`LogonCount` must be specified if `AutoLogon` is used」，省略它理論上是每次都登入，但要下次真機重灌驗證才知道是否真的每次都登入；若沒生效，備案是設一個很大的 `LogonCount` 或改用登錄機制（Winlogon `AutoAdminLogon`）。
+- 驗證：windows.xml well-formed（python ElementTree）；替換邏輯以模擬驗過（root 分支：`%autologon_password%` 換成 base64、AutoLogon 保留、AdministratorPassword 刪掉；Administrator 分支：AutoLogon 與 LocalAccounts 都刪掉；替換後 XML 仍 well-formed）；trans.sh `bash -n` 通過。VM 上沒有真 Windows，AutoLogon 是否真的每次開機都登入要等下次真機重灌驗。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §18。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

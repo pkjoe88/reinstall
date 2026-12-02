@@ -8767,6 +8767,7 @@ EOF
         password_base64=$(get_password_windows_administrator_base64)
         xmlstarlet ed -L -N x="urn:schemas-microsoft-com:unattend" \
             -d "//x:LocalAccounts" \
+            -d "//x:AutoLogon" \
             /tmp/autounattend.xml
         sed -i \
             -e "s|%enable_administrator%|1|gi" \
@@ -8782,6 +8783,7 @@ EOF
             -e "s|%enable_administrator%|0|gi" \
             -e "s|%user_username%|$username|gi" \
             -e "s|%user_password%|$password_base64|gi" \
+            -e "s|%autologon_password%|$password_base64|gi" \
             /tmp/autounattend.xml
     fi
 
