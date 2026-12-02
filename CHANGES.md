@@ -301,6 +301,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：windows.xml well-formed（python ElementTree）；替換邏輯以模擬驗過（root 分支：`%autologon_password%` 換成 base64、AutoLogon 保留、AdministratorPassword 刪掉；Administrator 分支：AutoLogon 與 LocalAccounts 都刪掉；替換後 XML 仍 well-formed）；trans.sh `bash -n` 通過。VM 上沒有真 Windows，AutoLogon 是否真的每次開機都登入要等下次真機重灌驗。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §18。
 
+### 19. FOD 階段加裝 .NET Framework 3.5 與 SMB 1.0/CIFS（2026-12-02，`tools/first-boot-setup.ps1`、`tools/first-boot-progress.ps1`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：2026-12-02 192.168.8.32 乾淨重灌完成後，阿達要裝 .NET Framework 3.5（包括 .NET 2.0 和 3.0）與 SMB 1.0/CIFS 檔案共用支援，當下是手動用 DISM 裝；他要下次重灌時首次開機自動化就自動裝好，不用手動裝。
+- 改了什麼：
+  (a) `Invoke-FodStage` 新增 `$OptionalFeatures`（`NetFx3`、 `SMB1Protocol`），跟 6 個語言功能同一個 DISM 機制：每個功能最多試 2 次（每次限時 300 秒，失敗隔 30 秒重試）、失敗後用 `dism /online /get-feature` 查 `State : Enabled`（已啟用就當成功）。NetFx3 用 `dism /online /enable-feature /featurename:NetFx3 /all`，SMB1Protocol 同理。
+  (b) NetFx3 要從 Windows Update 下載檔案，機器有網路才裝得起來；沒網路時整個 FOD 階段跳過（原有 `Test-Network` 檢查），下載失敗時寫 log 警告、跳過繼續，不會讓自動化卡住或失敗，之後手動跑 `DISM /Online /Enable-Feature /FeatureName:NetFx3 /All` 補。SMB 1.0 是舊版功能，DISM 還是能裝，失敗一樣寫 log 跳過，之後手動跑 `DISM /Online /Enable-Feature /FeatureName:SMB1Protocol /All` 補。
+  (c) FOD 階段現在會回傳 "REBOOT"／"NEXT"：任一 DISM 回 3010／1641（裝好、要重開）時回傳 "REBOOT"，主迴圈用既有的 §17 自動重開機制處理（先存下一階段再重開，同一階段最多重開 2 次）。之前 FOD 不回傳結果，所以 3010 不會觸發重開；NetFx3／SMB 1.0 通常不用重開，但有備無患。
+  (d) 進度條 `tools/first-boot-progress.ps1` 的 FOD 子進度從 6 項改成 8 項（6 個語言功能＋2 個選用功能），`"[FOD] OK:"` 照數。
+- 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、函數定義與呼叫對照）；FOD 邏輯以 Python 模擬驗過（6 功能＋2 特徵全成功、NetFx3 下載失敗跳過不卡住、任一回 3010 觸發重開、重開上限 2 次）。VM 上沒有 PowerShell 與真 Windows，DISM 實際安裝、進度條 8 項計數都要等下次真機重灌驗。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §19（auto-login 已佔 §18）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

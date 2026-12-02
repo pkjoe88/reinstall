@@ -9,7 +9,7 @@
 | 階段 | 做什麼 | 需要什麼 |
 |------|--------|----------|
 | LANG | `Install-Language zh-TW`（Windows Update 下載），再設系統地區 | 連網 |
-| FOD | 裝 6 個繁中語言功能（線上 DISM）：Basic、Fonts.Hant、OCR、Handwriting、TextToSpeech、Speech | 連網 |
+| FOD | 裝 6 個繁中語言功能＋2 個選用功能（線上 DISM）：語言功能 Basic、Fonts.Hant、OCR、Handwriting、TextToSpeech、Speech；選用功能 .NET Framework 3.5（NetFx3）、SMB 1.0/CIFS（SMB1Protocol） | 連網 |
 | UPD1 | 裝 KB5043080（DATA 槽預放的 .msu），裝好重開機 | DATA 槽有 .msu |
 | UPD2 | 裝 KB5132061（DATA 槽預放的 .msu），裝好重開機 | DATA 槽有 .msu |
 | DRIVER | 跑 `tools/backup-nic-driver.ps1`，把正在用的網卡驅動匯出存進 DATA 槽 | DATA 槽 |
@@ -108,6 +108,12 @@ RunOnce、下次登入再試（最多 5 次）。
   `install-lang-features.bat` 補。
 - **任何一階段失敗**：只寫 log、繼續下一階段，絕不會卡住桌面。
   失敗的階段以後手動補跑對應的腳本即可（上面三支都還在）。
+- **FoD 的 NetFx3／SMB1Protocol 失敗**：只寫 log、繼續往下跑，不會
+  卡住。NetFx3 要從 Windows Update 下載檔案，沒網路或下載失敗都會
+  跳過，之後手動跑 `DISM /Online /Enable-Feature /FeatureName:NetFx3
+  /All` 補；SMB 1.0 失敗時手動跑 `DISM /Online /Enable-Feature
+  /FeatureName:SMB1Protocol /All` 補。任一回 3010 時 FOD 會觸發自動
+  重開（§17 機制），重開後接著跑下一階段。
 
 ## Log 在哪
 
@@ -132,6 +138,10 @@ RunOnce、下次登入再試（最多 5 次）。
   重開。狀態機邏輯以模擬驗過：UPD2 3010 重開 1 次接 DRIVER、
   UPD1 552 不重開、UPD2 回 0 照樣重開、同一階段重開上限 2 次、
   狀態寫不進去卡住時重開 2 次後不重開直接往下（不會無限迴圈）。
+- 2026-12-02 FOD 階段加裝 NetFx3（.NET Framework 3.5）與 SMB1Protocol
+  （SMB 1.0/CIFS）：跟 6 個語言功能同一個 DISM 機制，失敗只寫 log 跳
+  過、不卡住；NetFx3 要從 Windows Update 下載，沒網路或下載失敗會跳
+  過；FOD 回 3010／1641 時觸發自動重開（§17 機制）。邏輯以模擬驗過。
 - 沒測到：VM 上沒有真 Windows 首次開機環境，排程工作、RunOnce、
   Install-Language、DISM、重開接續都沒在真機跑過。**完整實測是
   下次重灌。**

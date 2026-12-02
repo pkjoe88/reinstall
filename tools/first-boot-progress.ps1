@@ -21,7 +21,8 @@
 #
 # Progress: 6 stages (LANG, FOD, UPD1, UPD2, DRIVER, DONE). The bar
 # shows completed stages / 6; inside FOD it also counts the installed
-# capabilities ("[FOD] OK:" lines) for finer movement.
+# items ("[FOD] OK:" lines: 6 language capabilities + 2 optional
+# features) for finer movement.
 #
 # State file: C:\first-boot-automation\state.txt ("STAGE|ATTEMPTS")
 # Log file:   C:\first-boot-automation\first-boot.log
@@ -94,8 +95,8 @@ function Get-ProgressPercent {
     if ($Stage -eq "FOD") {
         $ok = 0
         foreach ($l in $LogLines) { if ($l -match "\[FOD\] OK:") { $ok++ } }
-        if ($ok -gt 6) { $ok = 6 }
-        $sub = $ok / 6.0
+        if ($ok -gt 8) { $ok = 8 }
+        $sub = $ok / 8.0
     }
     $pct = [int][math]::Round(($idx + $sub) * 100 / 6)
     if ($pct -gt 100) { $pct = 100 }

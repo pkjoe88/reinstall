@@ -7,7 +7,9 @@
 #   LANG    Install-Language zh-TW from Windows Update, then set the
 #           system locale. The per-user display language is set by
 #           first-boot-logon.ps1 at first logon (RunOnce).
-#   FOD     Install the 6 zh-TW language capabilities (online DISM).
+#   FOD     Install the 6 zh-TW language capabilities plus 2 optional
+#           features (NetFx3, SMB1Protocol) via online DISM. Returns
+#           REBOOT if any DISM call needs a reboot (exit 3010/1641).
 #   UPD1    Install KB5043080 from the REINSTALL-DATA partition
 #           (X:\updates\...), then reboot.
 #   UPD2    Install KB5132061 from the REINSTALL-DATA partition,
@@ -63,6 +65,15 @@ $Capabilities = @(
     "Language.Handwriting~~~zh-TW~0.0.1.0",
     "Language.TextToSpeech~~~zh-TW~0.0.1.0",
     "Language.Speech~~~zh-TW~0.0.1.0"
+)
+
+# Optional Windows features installed in the FOD stage (same DISM
+# mechanism as the language capabilities). NetFx3 (.NET Framework 3.5)
+# downloads its payload from Windows Update, so it only installs when
+# the machine is online; a download failure is logged and skipped.
+$OptionalFeatures = @(
+    "NetFx3",
+    "SMB1Protocol"
 )
 
 function Write-Log {
@@ -201,12 +212,13 @@ function Invoke-LangStage {
 }
 
 function Invoke-FodStage {
-    Write-Log "[FOD] Installing 6 zh-TW language capabilities (online DISM)..."
+    Write-Log "[FOD] Installing 6 zh-TW language capabilities + 2 optional features (NetFx3, SMB1Protocol) via online DISM..."
     if (-not (Test-Network)) {
         Write-Log "[FOD] SKIP: no network. Run install-lang-features.bat manually later."
-        return
+        return "NEXT"
     }
     $failed = @()
+    $needsReboot = $false
     foreach ($cap in $Capabilities) {
         $ok = $false
         for ($i = 1; $i -le 2; $i++) {
@@ -216,6 +228,7 @@ function Invoke-FodStage {
                 $code = $LASTEXITCODE
                 [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
             } -ArgumentList @($cap) -TimeoutSec 300 -Name ("Add-Capability {0} attempt {1}" -f $cap, $i)
+            if ($null -ne $r.ExitCode -and $r.ExitCode -in $RebootExitCodes) { $needsReboot = $true }
             if ($r.Success) { $ok = $true; break }
             Write-Log ("[FOD] {0} attempt {1} failed (exit {2})." -f $cap, $i, $r.ExitCode)
             if ($i -lt 2) { Start-Sleep -Seconds 30 }
@@ -230,8 +243,41 @@ function Invoke-FodStage {
         if ($ok) { Write-Log ("[FOD] OK: {0}" -f $cap) }
         else { Write-Log ("[FOD] FAILED: {0} (will not block the rest)." -f $cap); $failed += $cap }
     }
-    if ($failed.Count -eq 0) { Write-Log "[FOD] Done: all 6 capabilities installed." }
+    foreach ($feat in $OptionalFeatures) {
+        $ok = $false
+        for ($i = 1; $i -le 2; $i++) {
+            $r = Invoke-JobTimed -Script {
+                param([string]$Feat)
+                $o = dism /online /enable-feature /featurename:$Feat /all 2>&1 | Out-String
+                $code = $LASTEXITCODE
+                [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
+            } -ArgumentList @($feat) -TimeoutSec 300 -Name ("Enable-Feature {0} attempt {1}" -f $feat, $i)
+            if ($null -ne $r.ExitCode -and $r.ExitCode -in $RebootExitCodes) { $needsReboot = $true }
+            if ($r.Success) { $ok = $true; break }
+            Write-Log ("[FOD] {0} attempt {1} failed (exit {2})." -f $feat, $i, $r.ExitCode)
+            if ($i -lt 2) { Start-Sleep -Seconds 30 }
+        }
+        if (-not $ok) {
+            $state = & dism.exe /online /get-feature /featurename:$feat 2>&1 | Out-String
+            if ($state -match "State\s*:\s*Enabled") {
+                Write-Log ("[FOD] {0} is already enabled." -f $feat)
+                $ok = $true
+            }
+        }
+        if ($ok) { Write-Log ("[FOD] OK: {0}" -f $feat) }
+        else {
+            if ($feat -eq "NetFx3") {
+                Write-Log "[FOD] FAILED: NetFx3 (will not block the rest). It downloads its payload from Windows Update; install it manually later with: DISM /Online /Enable-Feature /FeatureName:NetFx3 /All"
+            } else {
+                Write-Log ("[FOD] FAILED: {0} (will not block the rest)." -f $feat)
+            }
+            $failed += $feat
+        }
+    }
+    if ($failed.Count -eq 0) { Write-Log "[FOD] Done: all 6 capabilities + 2 optional features installed." }
     else { Write-Log ("[FOD] Done with failures ({0}): {1}" -f $failed.Count, ($failed -join ", ")) }
+    if ($needsReboot) { return "REBOOT" }
+    return "NEXT"
 }
 
 function Get-VerifiedMsu {
@@ -377,7 +423,7 @@ try {
         Set-State -Stage $stage -Attempts ($state.Attempts + 1)
         $result = "NEXT"
         if ($stage -eq "LANG") { Invoke-LangStage }
-        elseif ($stage -eq "FOD") { Invoke-FodStage }
+        elseif ($stage -eq "FOD") { $result = Invoke-FodStage }
         elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -Pattern $KB1Pattern -Sha256 $KB1Sha256 -KbName "KB5043080" }
         elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -Pattern $KB2Pattern -Sha256 $KB2Sha256 -KbName "KB5132061" }
         elseif ($stage -eq "DRIVER") { Invoke-DriverStage }
