@@ -225,7 +225,18 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (b) `trans.sh` 的 `add_driver_intel_nic()` 加 GitHub 備援：瀏覽器下載失敗時改抓 `releases/download/nic-driver-latest/intel-nic-driver.zip`（GitHub 不擋 curl，走一般下載）；解壓後沒有 .inf 時也再試一次 GitHub；GitHub 也抓不到就沿用原流程（解壓找不到 .inf 照原樣報錯，不新增失敗模式）。備份包是匯出的驅動資料夾（平鋪版式、沒有 Intel 安裝包的 Win<arch>/<NDIS> 目錄結構），所以加了一段 flat-layout 搜尋：只有 Intel 版式完全沒注入時才跑，用同樣的 VEN/DEV 相容 ID 在 $drv/intel 下不限制路徑找 .inf 注入；已注入的由 cp_drivers 去重。
 - 還缺什麼：這次沒有任何驅動包可上傳——舊 Windows 已經被蓋掉（192.168.8.32 正在重灌），`nic-driver-latest` 指標 Release 與第一包驅動要等安裝完成、從新系統跑一次備份腳本後才有。在那之前 trans.sh 的 GitHub 備援抓不到檔案會直接跳過、走原流程（等同沒有備援），不影響現有安裝。
 - 驗證：`bash -n` 通過（trans.sh）；.ps1 只做了靜態檢查（純 ASCII、CRLF、括號平衡、每步都有檢查與報錯），VM 上沒有 PowerShell，沒真的跑過；第一次實測是裝完後從新系統跑備份腳本。trans.sh 的 GitHub 備援第一次實測要等下次 Intel 下載失敗時（或手動測）。
-- 編號注意：另有一份未推出的 fix #7 草稿（GRUB 內嵌 early config）也佔了 §10；它若日後要推，須改編為 §11，不能覆蓋本節。
+- 編號注意：另有一份未推出的 fix #7 草稿（GRUB 內嵌 early config）也佔了 §10；它若日後要推，須改編為 §12，不能覆蓋本節或 §11。
+
+### 11. DATA 資料槽：重灌時保留，OS 大小用戶自定（2026-12-02，`trans.sh`、`reinstall.sh`；文件 `docs/data-partition.md`）
+
+- 為什麼：C:、D: 每次重灌都會被清掉（`trans.sh` 的 `create_part` 一開頭就 `wipefs` 整顆碟），沒地方放活得過重灌的東西。現在主碟最後一顆分區是 REINSTALL-DATA（NTFS volume label 認），重灌時保留不清；驅動備份、GitHub token 這類東西放那裡，下次重灌還在。
+- 版式（只改 Windows 分支）：EFI 1GiB、MSR 16MiB、OS（用戶指定 GB）、installer（ISO＋200MiB）、DATA（餘下全部到 100%）。BIOS／MBR 同理（OS、installer、DATA 三顆）。
+- OS 大小用戶自定，沒有預設值：`reinstall.bat windows ... --os-size-gb <GB>`；沒給參數時 stage-1 會先印整顆硬碟大小（GB）再問 OS 要多大（最小 40GB，最多碟大小減 10GB）。值經 kernel cmdline（`extra_os_size_gb`）傳進 trans.sh；安裝環境收不到值時直接中止，不猜大小。
+- 保留規則（fail-closed）：清盤前先 `blkid` 找 LABEL="REINSTALL-DATA"；只能有一個、且必須是位置上最後一個分區，否則中止不清盤。有 DATA 就跳過 `wipefs`，`parted rm` 只刪其他分區，在 DATA 之前重建 EFI／MSR／OS／installer，絕不 `mkfs` DATA。沒 DATA 就整顆清掉重建，碟尾多一顆 DATA。
+- 限制：DATA 之前要留得下 OS＋installer（約 6GB），否則中止（手動建 DATA 時，OS 要比舊 C: 小至少一個 installer 才放得下；放不下就刪掉 DATA 讓腳本重建）。裝完首次開機會把 installer 刪掉、C: 自動 extend 吃到 DATA 起點，所以最終 C: 會比指定的 OS 大約一個 installer（約 5.4GB）。`restore_windows_part_devs`（fix #4 斷點續裝）已改按 label／起始位置找分區，不再寫死 1／2／3／4 號（DATA 手動建在 4 號時 installer 是 5 號，parted 實測確認）。
+- 驅動來源順序改成 DATA 優先：`add_driver_intel_nic()` 先掛 REINSTALL-DATA 找 `intel-nic-driver.zip`（本機，不用網路），沒有才走 GitHub 備援（§10），GitHub 也沒有才走 Intel 原流程。備份腳本（`tools/backup-nic-driver.ps1`）也改成有 DATA 就存 DATA，沒 DATA 才上傳 GitHub——GitHub 變成 DATA 還沒建好之前的橋接，不是主流程。
+- 驗證：`bash -n` 通過（trans.sh、reinstall.sh）；parted 實測 rm 後重建的分區號（DATA=5 時 installer 回 4 號，DATA=4 時 installer 變 5 號）與 awk 位置解析；create_part 邏輯以 stub 測試跑過保留／新建兩路徑（見 `docs/data-partition.md`）。完整安裝實測要等下次重灌。
+- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §12，不能覆蓋 §10 或本節。
 
 ## 使用方式
 

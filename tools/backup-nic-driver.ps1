@@ -16,11 +16,15 @@
 #      from their DriverStore FileRepository folder.
 #   3. Zips the exported packages as intel-nic-driver.zip (fixed name;
 #      the driver version is in the release tag, not the file name).
-#   4. Uploads the zip to GitHub Releases as tag
-#      intel-nic-<DriverVersion>-<yyyymmdd>. If that driver version was
-#      already uploaded, the upload is skipped. The nic-driver-latest
-#      pointer release is updated to the new zip; trans.sh downloads that
-#      release if the Intel website download fails during reinstall.
+#   4. If the REINSTALL-DATA partition exists (the partition reinstall.sh
+#      keeps across reinstalls), saves the zip there and stops; the next
+#      reinstall reads it from the local disk, no network or upload needed.
+#   5. Otherwise (DATA partition not built yet) uploads the zip to GitHub
+#      Releases as tag intel-nic-<DriverVersion>-<yyyymmdd>. If that
+#      driver version was already uploaded, the upload is skipped. The
+#      nic-driver-latest pointer release is updated to the new zip;
+#      trans.sh downloads that release if the Intel website download
+#      fails during reinstall and there is no DATA backup yet.
 #
 # Exit codes: 0 = backed up (or already backed up, nothing to do);
 # 1 = failed (the message says what to do next).
@@ -40,14 +44,14 @@ function Fail([string]$Message) {
 }
 
 try {
-    Write-Host "[1/7] Checking administrator rights..."
+    Write-Host "[1/8] Checking administrator rights..."
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Fail "Please run this script as administrator (right-click PowerShell -> Run as administrator). pnputil export needs admin rights."
     }
     Write-Host "      Running as administrator."
 
-    Write-Host "[2/7] Finding network adapters in use..."
+    Write-Host "[2/8] Finding network adapters in use..."
     $adapters = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq "Up" })
     if ($adapters.Count -eq 0) {
         Write-Host "      No adapter is up. Falling back to all physical adapters."
@@ -60,7 +64,7 @@ try {
         Write-Host ("      Adapter: {0}  Status: {1}" -f $a.InterfaceDescription, $a.Status)
     }
 
-    Write-Host "[3/7] Mapping adapters to driver packages..."
+    Write-Host "[3/8] Mapping adapters to driver packages..."
     $drivers = @()
     foreach ($a in $adapters) {
         $dev = Get-PnpDevice -Class Net -Status OK | Where-Object { $_.FriendlyName -eq $a.InterfaceDescription } | Select-Object -First 1
@@ -86,7 +90,7 @@ try {
     # Dedupe by InfName: two ports can share one driver package.
     $drivers = @($drivers | Sort-Object InfName -Unique)
 
-    Write-Host "[4/7] Exporting driver packages..."
+    Write-Host "[4/8] Exporting driver packages..."
     if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $ExportDir | Out-Null
     foreach ($d in $drivers) {
@@ -117,7 +121,7 @@ try {
         Write-Host ("      Exported {0} ({1} .inf file(s)) to {2}" -f $d.InfName, $infCount, $dest)
     }
 
-    Write-Host "[5/7] Zipping driver packages..."
+    Write-Host "[5/8] Zipping driver packages..."
     if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
     Compress-Archive -Path (Join-Path $ExportDir "*") -DestinationPath $ZipPath -Force
     if (-not (Test-Path $ZipPath)) {
@@ -129,7 +133,25 @@ try {
     }
     Write-Host ("      Created {0} ({1} bytes)." -f $ZipPath, $zipSize)
 
-    Write-Host "[6/7] Checking GitHub CLI (gh)..."
+    Write-Host "[6/8] Checking for REINSTALL-DATA partition..."
+    $dataVol = Get-Volume -FileSystemLabel "REINSTALL-DATA" -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+    if ($null -ne $dataVol) {
+        $dataPath = ("{0}:\{1}" -f $dataVol.DriveLetter, $AssetName)
+        Write-Host ("      Found REINSTALL-DATA partition ({0}:). Saving zip there; no GitHub upload needed." -f $dataVol.DriveLetter)
+        Copy-Item $ZipPath $dataPath -Force
+        $copied = Get-Item $dataPath -ErrorAction SilentlyContinue
+        if (($null -eq $copied) -or ($copied.Length -ne $zipSize)) {
+            Fail ("Copy to {0} failed (size mismatch or missing file)." -f $dataPath)
+        }
+        Write-Host ""
+        Write-Host "DONE. Driver backup saved to DATA partition:"
+        Write-Host ("  {0} ({1} bytes)" -f $dataPath, $copied.Length)
+        Write-Host "  Next reinstall will read it from there; no network needed."
+        exit 0
+    }
+    Write-Host "      No REINSTALL-DATA partition found. Falling back to GitHub upload."
+
+    Write-Host "[7/8] Checking GitHub CLI (gh)..."
     $version = ($drivers | Sort-Object InfName | Select-Object -First 1).Version
     $date = Get-Date -Format "yyyyMMdd"
     $tag = "intel-nic-$version-$date"
@@ -152,7 +174,7 @@ try {
     }
     Write-Host "      gh is installed and logged in."
 
-    Write-Host ("[6/7] Checking whether driver version {0} was already uploaded..." -f $version)
+    Write-Host ("[7/8] Checking whether driver version {0} was already uploaded..." -f $version)
     $existingTags = @(gh release list --repo $Repo --limit 100 --json tagName --jq ".[].tagName")
     if ($LASTEXITCODE -ne 0) {
         Write-Host ("      Could not list releases (gh exit code {0}); will upload anyway." -f $LASTEXITCODE)
@@ -166,12 +188,12 @@ try {
         exit 0
     }
 
-    Write-Host ("[7/7] Uploading to GitHub Releases as {0}..." -f $tag)
+    Write-Host ("[8/8] Uploading to GitHub Releases as {0}..." -f $tag)
     $notes = @(
         "NIC driver backup, exported on $date from $env:COMPUTERNAME.",
         "Created by tools/backup-nic-driver.ps1. Run it before reinstall.bat;",
-        "trans.sh downloads the latest backup from the nic-driver-latest release",
-        "if the Intel website download fails.",
+        "trans.sh reads the backup from the REINSTALL-DATA partition first;",
+        "this GitHub release is the fallback until that partition exists.",
         ""
     ) -join "`n"
     foreach ($d in ($drivers | Sort-Object InfName)) {
@@ -186,7 +208,7 @@ try {
     gh release view $LatestTag --repo $Repo | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Host ("      Creating pointer release {0}..." -f $LatestTag)
-        gh release create $LatestTag --repo $Repo --title "NIC driver backup (latest)" --notes "Pointer to the latest backed-up NIC driver package. Updated by tools/backup-nic-driver.ps1; trans.sh downloads this release if the Intel website download fails."
+        gh release create $LatestTag --repo $Repo --title "NIC driver backup (latest)" --notes "Pointer to the latest backed-up NIC driver package. Updated by tools/backup-nic-driver.ps1; trans.sh reads the REINSTALL-DATA partition first and downloads this release only if that partition has no backup."
         if ($LASTEXITCODE -ne 0) {
             Fail ("gh release create {0} failed with exit code {1}." -f $LatestTag, $LASTEXITCODE)
         }

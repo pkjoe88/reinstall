@@ -116,6 +116,7 @@ Usage: $reinstall_____ anolis      7|8|23
                        For Windows Only:
                        [--allow-ping]
                        [--rdp-port    PORT]
+                       [--os-size-gb  GB]            (Windows OS partition size in GB; the rest becomes the REINSTALL-DATA partition)
                        [--add-driver  INF_OR_DIR]  (only for iso installation)
                        [--no-auto-drivers]         (only for iso installation)
 
@@ -3107,6 +3108,63 @@ find_main_disk() {
     fi
 } >&2
 
+# 讀主硬碟（C: 所在磁碟）總大小，單位 GB（GiB，Windows 顯示的 GB）。
+# 成功印出整數 GB，失敗回傳 1（呼叫方會請使用者改用 --os-size-gb 參數）。
+get_main_disk_size_gb() {
+    local size_bytes disk_num
+    # PowerShell：C: 分區所屬磁碟的大小
+    size_bytes=$(powershell -NoLogo -NoProfile -NonInteractive -Command "(Get-Partition -DriveLetter $c | Get-Disk).Size" 2>/dev/null | tr -d '\r' | grep -E '^[0-9]+$' | head -1)
+    if [ -z "$size_bytes" ]; then
+        # 備援：WMI 找開機分區所在磁碟編號，再對磁碟大小表
+        disk_num=$(wmic partition where BootPartition=true get DiskIndex 2>/dev/null | tr -d '\r' | grep -i '^DiskIndex=' | cut -d= -f2 | tr -d ' ' | head -1)
+        if [ -n "$disk_num" ]; then
+            size_bytes=$(wmic diskdrive get Index,Size 2>/dev/null | tr -d '\r' | awk -v n="$disk_num" '/^Index=/ {idx=$0; sub(/^Index=/, "", idx)} /^Size=/ {sz=$0; sub(/^Size=/, "", sz); if (idx == n) print sz}' | head -1)
+        fi
+    fi
+    [ -n "$size_bytes" ] || return 1
+    [ "$size_bytes" -gt 0 ] 2>/dev/null || return 1
+    echo $((size_bytes / 1024 / 1024 / 1024))
+}
+
+# Windows 裝機前問系統分區大小（GB）：先顯示整顆主硬碟大小，
+# 使用者決定 OS 要多大，餘下全部就是 REINSTALL-DATA 分區。
+# 已用 --os-size-gb 給值時直接跳過。
+prompt_os_size_gb() {
+    [ -n "$os_size_gb" ] && return 0
+
+    local disk_gb max_os_gb
+    disk_gb=$(get_main_disk_size_gb) || error_and_exit "Cannot read main disk size. Please pass --os-size-gb <GB> explicitly, e.g. reinstall.bat windows --os-size-gb 100 ..."
+    [ "$disk_gb" -gt 0 ] 2>/dev/null || error_and_exit "Invalid main disk size: $disk_gb GB."
+    # 至少留 installer（約 6GB）＋ DATA（1GB）＋ EFI／MSR（約 1GB）＋餘量
+    max_os_gb=$((disk_gb - 10))
+    [ "$max_os_gb" -ge 40 ] || error_and_exit "Main disk too small: $disk_gb GB (need at least 50 GB for OS 40 GB + installer + DATA)."
+
+    echo "Main disk size: $disk_gb GB"
+    echo "OS partition takes the size you choose; the rest becomes the REINSTALL-DATA partition."
+    while true; do
+        IFS= read -r -p "OS partition size in GB (40-$max_os_gb): " os_size_gb ||
+            error_and_exit "Cannot read input. Please pass --os-size-gb <GB> explicitly."
+        os_size_gb="$(printf "%s" "$os_size_gb" | trim)"
+        if ! is_digit "$os_size_gb"; then
+            echo "Invalid input: please enter a number."
+            os_size_gb=
+            continue
+        fi
+        if [ "$os_size_gb" -lt 40 ]; then
+            echo "Too small: OS partition needs at least 40 GB."
+            os_size_gb=
+            continue
+        fi
+        if [ "$os_size_gb" -gt "$max_os_gb" ]; then
+            echo "Too large: at most $max_os_gb GB (leave room for installer + DATA)."
+            os_size_gb=
+            continue
+        fi
+        break
+    done
+    echo "OS partition: $os_size_gb GB; the rest becomes the REINSTALL-DATA partition."
+}
+
 is_found_ipv4_netconf() {
     [ -n "$ipv4_mac" ] && [ -n "$ipv4_addr" ] && [ -n "$ipv4_gateway" ]
 }
@@ -3791,7 +3849,7 @@ build_extra_cmdline() {
     # 会将 extra.xxx=yyy 写入新系统的 /etc/modprobe.d/local.conf
     # https://answers.launchpad.net/ubuntu/+question/249456
     # https://salsa.debian.org/installer-team/rootskel/-/blob/master/src/lib/debian-installer-startup.d/S02module-params?ref_type=heads
-    for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel main_disk \
+    for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel main_disk os_size_gb \
         force_old_windows_setup no_auto_drivers no_lockout_threshold \
         elts deb_mirror \
         username ssh_port rdp_port web_port web_path allow_ping; do
@@ -5212,6 +5270,7 @@ EOF
 get_long_opts_windows() {
     cat <<EOF
 image-name:
+os-size-gb:
 lang:
 bit:
 iso:
@@ -5658,6 +5717,18 @@ EOF
         image_name=$(echo "$2" | to_lower)
         shift 2
         ;;
+    --os-size-gb)
+        # Windows 系統分區大小（GB），餘下全部是 REINSTALL-DATA 分區；
+        # 沒給時 stage-1 會互動提示（只在 Windows 端）
+        case "$2" in
+        '' | *[!0-9]*) error_and_exit "Invalid $1 value: $2 (must be a number in GB)" ;;
+        esac
+        if [ "$2" -lt 40 ]; then
+            error_and_exit "Invalid $1 value: $2 (minimum 40 GB)"
+        fi
+        os_size_gb=$2
+        shift 2
+        ;;
     --lang)
         if ! is_valid_lang_chars "$2"; then
             error_and_exit "Invalid $1 value: $2"
@@ -5714,6 +5785,12 @@ if ! { is_netboot_xyz || [ "$distro" = talos ]; }; then
     if $need_prompt_password; then
         prompt_password
     fi
+fi
+
+# Windows：決定系統分區大小（DATA 槽拿剩下的全部）。
+# 只在 Windows 端互動提示；Linux 端跑 reinstall.sh 裝 Windows 時請用 --os-size-gb 參數。
+if [ "$distro" = windows ] && is_in_windows; then
+    prompt_os_size_gb
 fi
 
 # 强制忽略/强制添加 --ci 参数

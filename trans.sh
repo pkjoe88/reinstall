@@ -3124,16 +3124,47 @@ should_resume_windows_install() {
     return 0
 }
 
-# 按 create_part 的固定布局恢复分区变量（不重新分区）
+# REINSTALL-DATA 分區：重灌時保留的資料槽（NTFS volume label 認）。
+# 沒有就回傳空字串；呼叫方負責檢查只能有一個。
+find_data_part_dev() {
+    blkid 2>/dev/null | grep 'LABEL="REINSTALL-DATA"' | cut -d: -f1 | head -1
+}
+
+# 分區設備去掉 /dev/$xda 前綴，取分區編號（sda5 -> 5，nvme0n1p5 -> 5）
+part_num_of_dev() {
+    local dev=${1#/dev/$xda}
+    dev=${dev#p}
+    echo "$dev"
+}
+
+# 依起始位置（MiB）找分區編號；找不到回傳空字串
+part_num_at_start() {
+    local start_mib=$1
+    parted /dev/$xda unit MiB print 2>/dev/null |
+        awk -v s="$start_mib" '$1 ~ /^[0-9]+$/ {gsub(/MiB/, "", $2); sub(/\..*/, "", $2); if ($2 == s) print $1}'
+}
+
+# 按分區內容恢復分區變數（不重新分區）。
+# installer 用 NTFS volume label（inst_*）找；EFI／MSR／OS 用起始位置找
+#（DATA 槽存在時分區號會變：DATA 手動建在 4 號時 installer 是 5 號，
+# 磁碟上只有 DATA 時 EFI 甚至不是 1 號；位置才是固定的）。
 restore_windows_part_devs() {
+    local installer_dev efi_num msr_num os_num
+    installer_dev=$(blkid 2>/dev/null | grep 'LABEL="inst_' | cut -d: -f1 | head -1)
+    [ -n "$installer_dev" ] || return 1
+    dev_installer="$installer_dev"
     if is_efi; then
-        dev_efi="/dev/$(xda 1)"       #1 efi
-        dev_msr="/dev/$(xda 2)"       #2 msr
-        dev_os="/dev/$(xda 3)"        #3 os
-        dev_installer="/dev/$(xda 4)" #4 installer
+        efi_num=$(part_num_at_start 1)
+        msr_num=$(part_num_at_start 1025)
+        os_num=$(part_num_at_start 1041)
+        [ -n "$efi_num" ] && [ -n "$msr_num" ] && [ -n "$os_num" ] || return 1
+        dev_efi="/dev/$(xda "$efi_num")"   # efi
+        dev_msr="/dev/$(xda "$msr_num")"   # msr
+        dev_os="/dev/$(xda "$os_num")"     # os
     else
-        dev_os="/dev/$(xda 1)"        #1 os
-        dev_installer="/dev/$(xda 2)" #2 installer
+        os_num=$(part_num_at_start 1)
+        [ -n "$os_num" ] || return 1
+        dev_os="/dev/$(xda "$os_num")"     # os
     fi
     [ -b "$dev_os" ] && [ -b "$dev_installer" ] || return 1
     # 从现有 installer 分区读回标签（后续 windows-resize.bat 与 startnet.cmd 要用）
@@ -3154,9 +3185,20 @@ create_part() {
 
     # 清除分区表
     # https://github.com/bin456789/reinstall/issues/638
-    apk add wipefs
-    wipefs -a -f /dev/$xda
-    apk del wipefs
+    # Windows + 已有 REINSTALL-DATA 分區時跳過清盤（保留 DATA 槽，
+    # 後面只刪其他分區）；其他情況沿用原流程整顆清掉。
+    # 注意：這裡只決定要不要 wipefs；DATA 只能有一個、且是位置上
+    # 最後一個分區的檢查在下面 Windows 分支裡做，檢查不過就直接
+    # 中止，絕不清盤。
+    data_dev=
+    if [ "$distro" = windows ]; then
+        data_dev=$(find_data_part_dev)
+    fi
+    if [ -z "$data_dev" ]; then
+        apk add wipefs
+        wipefs -a -f /dev/$xda
+        apk del wipefs
+    fi
 
     # 下面用 dd 擦除 bios_grub 分区
     # 因为硬盘同时存在 efi bios_grub 分区时
@@ -3165,6 +3207,13 @@ create_part() {
 
     # shellcheck disable=SC2154
     if [ "$distro" = windows ]; then
+        # OS 分區大小由使用者決定（reinstall.bat --os-size-gb，或 stage-1
+        # 互動提示，經 kernel cmdline 傳入）；沒傳值時中止，不猜大小。
+        [ -n "$os_size_gb" ] || error_and_exit "Missing os_size_gb: pass --os-size-gb <GB> to reinstall.bat, or answer the prompt in stage-1."
+        is_digit "$os_size_gb" || error_and_exit "Invalid os_size_gb: $os_size_gb (must be a number in GB)."
+        [ "$os_size_gb" -ge 40 ] || error_and_exit "os_size_gb too small: $os_size_gb GB (minimum 40 GB)."
+        os_size_mib=$((os_size_gb * 1024))
+
         if ! size_bytes=$(get_link_file_size "$iso"); then
             # 默认值，目前最大的 iso 小于 10g
             size_bytes=$((10 * 1024 * 1024 * 1024))
@@ -3176,46 +3225,137 @@ create_part() {
         # 1. vista/2008 不能删除 boot.wim
         # 2. 下载镜像前不知道是 vista/2008，因为 --image-name 可以随便输入
         # 因此还是要额外添加 200m
-        # 注意这里单位要用 MiB，因为后面的 border 要以 MiB 计算
+        # 注意这里单位要用 MiB，因为后面的 part_size_mib 要以 MiB 计算
         part_size="$((size_bytes / 1024 / 1024 + 200))MiB"
+        part_size_mib=$((size_bytes / 1024 / 1024 + 200))
+
+        # REINSTALL-DATA 分區最小 1GB（放驅動備份、token 之類）
+        data_min_mib=1024
+        data_label="REINSTALL-DATA"
 
         apk add ntfs-3g-progs
         # 虽然ntfs3不需要fuse，但wimmount需要，所以还是要保留
         modprobe fuse ntfs3
+
+        # DATA 槽保留檢查（data_dev 在上面 wipefs 之前就找過了）：
+        # 只能有一個，且必須是位置上最後一個分區，否則中止不清盤。
+        data_present=false
+        if [ -n "$data_dev" ]; then
+            [ "$(blkid 2>/dev/null | grep -c 'LABEL="REINSTALL-DATA"')" -eq 1 ] ||
+                error_and_exit "More than one REINSTALL-DATA partition found, refusing to touch the disk."
+            data_num=$(part_num_of_dev "$data_dev")
+            data_start_mib=$(parted /dev/$xda unit MiB print 2>/dev/null | awk -v n="$data_num" '$1==n {gsub(/MiB/, "", $2); sub(/\..*/, "", $2); print $2}')
+            [ -n "$data_start_mib" ] || error_and_exit "Cannot read REINSTALL-DATA partition start, refusing to touch the disk."
+            max_start_mib=$(parted /dev/$xda unit MiB print 2>/dev/null | awk 'BEGIN {m=0} $1 ~ /^[0-9]+$/ {gsub(/MiB/, "", $2); sub(/\..*/, "", $2); if ($2 > m) m=$2} END {print m}')
+            [ "$data_start_mib" = "$max_start_mib" ] ||
+                error_and_exit "REINSTALL-DATA partition ($data_dev) is not the last partition on the disk, refusing to touch the disk."
+            data_present=true
+            info "Found existing REINSTALL-DATA partition at ${data_start_mib}MiB, keeping it"
+        fi
+
         if is_efi; then
-            # efi
-            parted /dev/$xda -s -- \
-                mklabel gpt \
-                mkpart '" "' fat32 1MiB 1025MiB \
-                mkpart '" "' fat32 1025MiB 1041MiB \
-                mkpart '" "' ntfs 1041MiB -${part_size} \
-                mkpart '" "' ntfs -${part_size} 100% \
-                set 1 boot on \
-                set 2 msftres on \
-                set 3 msftdata on
+            # efi 版式（MiB）：EFI 1-1025，MSR 1025-1041，OS 1041-OS 結尾，
+            # installer 在 OS 之後，DATA 在最後。
+            os_end_mib=$((1041 + os_size_mib))
+            inst_start_mib=$os_end_mib
+            inst_end_mib=$((inst_start_mib + part_size_mib))
+            if $data_present; then
+                # 保留路徑：installer 必須放得進 DATA 之前，否則中止
+                #（手動建 DATA 時，OS 要比舊 C: 小至少一個 installer 才放得下）。
+                [ "$data_start_mib" -ge "$inst_end_mib" ] ||
+                    error_and_exit "REINSTALL-DATA starts at ${data_start_mib}MiB, no room for OS ${os_size_gb}GB + installer ${part_size_mib}MiB (need ${inst_end_mib}MiB). Choose a smaller OS size, or delete the DATA partition and let the installer create it."
+                # 只刪 DATA 以外的分區
+                for n in $(parted /dev/$xda unit MiB print 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1}'); do
+                    if [ "$n" != "$data_num" ]; then
+                        parted /dev/$xda -s -- rm "$n"
+                    fi
+                done
+                update_part
+                parted /dev/$xda -s -- \
+                    mkpart '" "' fat32 1MiB 1025MiB \
+                    mkpart '" "' fat32 1025MiB 1041MiB \
+                    mkpart '" "' ntfs 1041MiB ${os_end_mib}MiB \
+                    mkpart '" "' ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB
+            else
+                # 新建路徑：整顆已清掉，版式加一顆 DATA（餘下全部）。
+                disk_mib=$(( $(blockdev --getsize64 /dev/$xda) / 1024 / 1024 ))
+                need_mib=$((inst_end_mib + data_min_mib))
+                [ "$disk_mib" -ge "$need_mib" ] ||
+                    error_and_exit "Disk too small: ${disk_mib}MiB, need ${need_mib}MiB for EFI + MSR + OS ${os_size_gb}GB + installer ${part_size_mib}MiB + DATA (min 1GB)."
+                parted /dev/$xda -s -- \
+                    mklabel gpt \
+                    mkpart '" "' fat32 1MiB 1025MiB \
+                    mkpart '" "' fat32 1025MiB 1041MiB \
+                    mkpart '" "' ntfs 1041MiB ${os_end_mib}MiB \
+                    mkpart '" "' ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB \
+                    mkpart '" "' ntfs ${inst_end_mib}MiB 100%
+            fi
             update_part
 
-            dev_efi="/dev/$(xda 1)"       #1 efi
-            dev_msr="/dev/$(xda 2)"       #2 msr
-            dev_os="/dev/$(xda 3)"        #3 os
-            dev_installer="/dev/$(xda 4)" #4 installer
+            # 分區號不固定（DATA 手動建在 4 號時 installer 是 5 號），
+            # 一律用起始位置找，不假設編號。
+            efi_num=$(part_num_at_start 1)
+            msr_num=$(part_num_at_start 1025)
+            os_num=$(part_num_at_start 1041)
+            inst_num=$(part_num_at_start "$inst_start_mib")
+            [ -n "$efi_num" ] && [ -n "$msr_num" ] && [ -n "$os_num" ] && [ -n "$inst_num" ] ||
+                error_and_exit "Cannot find created partitions."
+            parted /dev/$xda -s -- \
+                set "$efi_num" boot on \
+                set "$msr_num" msftres on \
+                set "$os_num" msftdata on
+
+            dev_efi="/dev/$(xda "$efi_num")"
+            dev_msr="/dev/$(xda "$msr_num")"
+            dev_os="/dev/$(xda "$os_num")"
+            dev_installer="/dev/$(xda "$inst_num")"
         else
             # bios + mbr 启动盘最大可用 2t
             if is_xda_gt_2t; then
-                border=$((2 * 1024 * 1024 - ${part_size%MiB}))MiB
+                max_usable_mib=$((2 * 1024 * 1024))
                 max_usable_size=2TiB
             else
-                border=-${part_size}
+                max_usable_mib=$(( $(blockdev --getsize64 /dev/$xda) / 1024 / 1024 ))
                 max_usable_size=100%
             fi
-            parted /dev/$xda -s -- \
-                mklabel msdos \
-                mkpart primary ntfs 1MiB ${border} \
-                mkpart primary ntfs ${border} ${max_usable_size} \
-                set 1 boot on
+            os_end_mib=$((1 + os_size_mib))
+            inst_start_mib=$os_end_mib
+            inst_end_mib=$((inst_start_mib + part_size_mib))
+            if $data_present; then
+                # 保留路徑：installer 必須放得進 DATA 之前，否則中止。
+                # 注意：這裡絕不能跑 mklabel（會重建分割表、清掉 DATA）。
+                [ "$data_start_mib" -ge "$inst_end_mib" ] ||
+                    error_and_exit "REINSTALL-DATA starts at ${data_start_mib}MiB, no room for OS ${os_size_gb}GB + installer ${part_size_mib}MiB (need ${inst_end_mib}MiB). Choose a smaller OS size, or delete the DATA partition and let the installer create it."
+                for n in $(parted /dev/$xda unit MiB print 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1}'); do
+                    if [ "$n" != "$data_num" ]; then
+                        parted /dev/$xda -s -- rm "$n"
+                    fi
+                done
+                update_part
+                parted /dev/$xda -s -- \
+                    mkpart primary ntfs 1MiB ${os_end_mib}MiB \
+                    mkpart primary ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB
+            else
+                # 新建路徑：整顆已清掉，版式加一顆 DATA（餘下全部）。
+                need_mib=$((inst_end_mib + data_min_mib))
+                [ "$max_usable_mib" -ge "$need_mib" ] ||
+                    error_and_exit "Disk too small: ${max_usable_mib}MiB usable, need ${need_mib}MiB for OS ${os_size_gb}GB + installer ${part_size_mib}MiB + DATA (min 1GB)."
+                parted /dev/$xda -s -- \
+                    mklabel msdos \
+                    mkpart primary ntfs 1MiB ${os_end_mib}MiB \
+                    mkpart primary ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB \
+                    mkpart primary ntfs ${inst_end_mib}MiB ${max_usable_size}
+            fi
+            update_part
 
-            dev_os="/dev/$(xda 1)"        #1 os
-            dev_installer="/dev/$(xda 2)" #2 installer
+            os_num=$(part_num_at_start 1)
+            inst_num=$(part_num_at_start "$inst_start_mib")
+            [ -n "$os_num" ] && [ -n "$inst_num" ] ||
+                error_and_exit "Cannot find created partitions."
+            parted /dev/$xda -s -- set "$os_num" boot on
+
+            dev_os="/dev/$(xda "$os_num")"
+            dev_installer="/dev/$(xda "$inst_num")"
         fi
 
         # diskpart 分区名称只可以显示 11 个字符
@@ -3227,6 +3367,17 @@ create_part() {
         mkfs.ntfs -f -F "$dev_os"                                   # os
         sleep 1                                                     # 在同一秒 mkfs.ntfs 生成的 uuid 一样
         mkfs.ntfs -f -F -L "$INSTALLER_PART_LABEL" "$dev_installer" # installer
+        if $data_present; then
+            # 保留路徑：絕不格式化 DATA 槽
+            dev_data="$data_dev"
+        else
+            # 新建的 DATA 槽上標籤
+            sleep 1
+            new_data_num=$(part_num_at_start "$inst_end_mib")
+            [ -n "$new_data_num" ] || error_and_exit "Cannot find DATA partition."
+            dev_data="/dev/$(xda "$new_data_num")"
+            mkfs.ntfs -f -F -L "$data_label" "$dev_data"             # data
+        fi
     elif [ "$distro" = fnos ]; then
         # 1. 官方安装器对系统盘大小的定义包含引导分区大小
         # 2. 官方 efi 用的是 1MiB-100M，但我们用 1MiB-101MiB
@@ -7426,6 +7577,26 @@ install_windows() {
         fi
     }
 
+    # DATA 槽優先：REINSTALL-DATA 分區裡有備份腳本存的 intel-nic-driver.zip
+    # 就直接從本機複製，不用網路。沒有 DATA 槽或裡面沒有 zip 時回傳 1，
+    # 呼叫方再走 GitHub／Intel 流程。
+    copy_data_part_nic_driver() {
+        local path=$1
+        local data_dev rc
+        data_dev=$(find_data_part_dev)
+        [ -n "$data_dev" ] || return 1
+        mkdir -p /data
+        mount -t ntfs3 -o ro,nocase "$data_dev" /data 2>/dev/null || return 1
+        if [ -f /data/intel-nic-driver.zip ]; then
+            cp /data/intel-nic-driver.zip "$path"
+            rc=$?
+            umount /data 2>/dev/null || true
+            return $rc
+        fi
+        umount /data 2>/dev/null || true
+        return 1
+    }
+
     # 從 fork GitHub Releases 的 nic-driver-latest 指標抓備份的網卡驅動包。
     # 備份腳本（tools/backup-nic-driver.ps1）每次重灌前把正在用的網卡驅動
     # 匯出上傳成版本化 Release（intel-nic-<版本>-<日期>），同時把
@@ -7491,13 +7662,19 @@ install_windows() {
             esac
         )
 
+        # 驅動來源順序：DATA 槽（本機，不用網路）→ GitHub 備份 →
+        # Intel 官網。DATA 槽是重灌時保留的 REINSTALL-DATA 分區，
+        # 備份腳本把驅動 zip 存在那裡；下次重灌 DATA 還沒建好時，
+        # 才需要 GitHub 備援。
         # 注意 intel 禁止了 aria2 下载
         # 还使用了 aws waf，要用浏览器通过 js 获取 aws-waf-token cookie 才能下载
         # 瀏覽器下載失敗時（2026-12-02：頁面打得開但檔案一直沒開始下載，
         # 60 秒逾時重試 5 次都一樣），改抓 GitHub Releases 上的備份包；
         # GitHub 也抓不到時，沿用原流程（後面解壓找不到 .inf 會照原樣報錯，
         # 不新增失敗模式）。
-        if ! download_via_browser "$url" $drv/intel.zip; then
+        if copy_data_part_nic_driver $drv/intel.zip; then
+            info "Using NIC driver backup from REINSTALL-DATA partition"
+        elif ! download_via_browser "$url" $drv/intel.zip; then
             warn "Intel driver download via browser failed, trying GitHub backup"
             download_github_nic_driver $drv/intel.zip || warn "GitHub backup download failed too, continuing with Intel flow"
         fi
