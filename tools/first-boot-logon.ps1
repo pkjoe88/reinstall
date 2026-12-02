@@ -1,5 +1,8 @@
 # first-boot-logon.ps1
-# Sets the logging-on user's display language to zh-TW.
+# Sets the logging-on user's display language to zh-TW, and turns
+# off the 5 Start menu switches (Personalization > Start): recently
+# added apps, suggested files / recent items, tips / shortcuts / new
+# apps recommendations, most used apps, account-related notifications.
 # Runs once at first logon via the RunOnce entry created by
 # first-boot-setup.ps1. Runs as the logging-on user (not SYSTEM):
 # Set-WinUserLanguageList only affects the current user, so it
@@ -30,6 +33,40 @@ function Register-RunOnce {
     return ($LASTEXITCODE -eq 0)
 }
 
+# Start menu switches (Personalization > Start), all off. These are
+# HKCU values, so this must run as the logging-on user, not SYSTEM.
+# Each value is a DWORD 0 (off). Verified against Winhance docs and
+# ElevenForum: ShowRecentList / ShowFrequentList / ShowSuggestedFiles
+# (HKCU\...\CurrentVersion\Start), Start_TrackDocs / Start_TrackProgs /
+# Start_IrisRecommendations / Start_AccountNotifications
+# (HKCU\...\Explorer\Advanced), SubscribedContent-338388Enabled
+# (HKCU\...\ContentDeliveryManager). Start_TrackProgs and
+# SubscribedContent-338388Enabled are the backends behind the
+# "most used apps" and "suggestions in Start" toggles; setting them
+# too makes sure the toggles stay off. Idempotent: safe to run on
+# every logon attempt. A failed value is logged and skipped.
+function Set-StartMenuSettings {
+    $values = @(
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Start", "ShowRecentList", "Show recently added apps"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Start", "ShowFrequentList", "Show most used apps"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Start", "ShowSuggestedFiles", "Show suggested files in Start"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Start_TrackDocs", "Show recently opened items in Start, Jump Lists, and File Explorer"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Start_TrackProgs", "Track app launches (behind most used apps)"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Start_IrisRecommendations", "Show recommendations for tips, shortcuts, new apps, and more"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Start_AccountNotifications", "Show account-related notifications"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager", "SubscribedContent-338388Enabled", "Show suggestions occasionally in Start")
+    )
+    foreach ($v in $values) {
+        try {
+            if (-not (Test-Path $v[0])) { New-Item -Path $v[0] -Force | Out-Null }
+            Set-ItemProperty -Path $v[0] -Name $v[1] -Value 0 -Type DWord -Force -ErrorAction Stop
+            Write-Log ("Start menu: {0} set to off." -f $v[2])
+        } catch {
+            Write-Log ("WARNING: could not turn off '{0}': {1}" -f $v[2], $_.Exception.Message)
+        }
+    }
+}
+
 try {
     Write-Log "first-boot-logon.ps1 started."
     $count = 0
@@ -39,6 +76,7 @@ try {
     }
     $count++
     Set-Content -Path $CountFile -Value $count -Encoding ascii -Force
+    Set-StartMenuSettings
     if ($count -gt $MaxAttempts) {
         Write-Log ("Giving up after {0} attempts. The display language was not set; set it in Settings > Time & language > Language." -f $MaxAttempts)
         exit 0

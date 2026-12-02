@@ -20,6 +20,9 @@
 `tools/first-boot-logon.ps1`（登入的使用者身分），設好語言清單與
 地區；下次登入（或重開）就生效。語言包還沒裝好時，它會自己重掛
 RunOnce、下次登入再試（最多 5 次）。
+開始功能表 5 項開關也是 HKCU 設定，同樣由
+`tools/first-boot-logon.ps1` 在首次登入時寫（語言檢查之前就先跑，
+失敗只寫 log、不會卡住）。
 
 ## 怎麼掛進去的
 
@@ -31,6 +34,11 @@ RunOnce、下次登入再試（最多 5 次）。
   調整先跑，語言／FoD／更新後跑）。
 - 首次開機（SetupComplete 或開機群組原則，SYSTEM 身分）跑
   `windows-first-boot.bat` → 執行 `first-boot-setup.ps1`。
+- `windows-custom-setup.bat`（同樣在首次開機、SYSTEM 身分跑，在
+  `windows-first-boot.bat` 之前）除了 WinNTSetup 調整外，也會把
+  桌面圖示 5 項全顯示（寫進 Default profile，新帳號首次登入即
+  繼承）與關閉 Windows Defender 防火牆（三個設定檔全關，阿達
+  2026-12-02 指定；只關防火牆，不關 Defender 防毒）。
 - `first-boot-setup.ps1` 是狀態機：進度寫在
   `C:\first-boot-automation\state.txt`（`階段|次數`），重開後由
   排程工作 `FirstBootAutomation`（SYSTEM，開機觸發）接著跑；每
@@ -77,6 +85,13 @@ RunOnce、下次登入再試（最多 5 次）。
   也沒關係，但更新那次重開會把你登出。
 - 第一次看到的桌面可能是英文的：登入時 RunOnce 會把顯示語言設
   成繁中，**登出再登入一次（或重開）就是繁中桌面**。
+- 第一次登入的桌面就有 5 個圖示（本機、root 的使用者文件、網路、
+  資源回收筒、控制台）；防火牆已關（控制台 → Windows Defender
+  防火牆 → 自訂設定可驗，或跑 `netsh advfirewall show allprofiles state`）。
+- 第一次登入時 `first-boot-logon.ps1` 也會把開始功能表 5 項都關掉
+  （最近新增的應用程式、建議的檔案／最近使用的檔案／捷徑清單項目、
+  提示／捷徑／新應用程式建議、常用應用程式、帳戶相關通知），設定 →
+  個人化 → 開始可驗。
 - 全部跑完約 30–60 分鐘（看網速與機器速度）。跑完不會再重開。
 
 ## 進度條

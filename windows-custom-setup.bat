@@ -130,6 +130,15 @@ REM 注意：這會降低 SMB 安全性，只在區網內用。
 reg add "HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" /v RequireSecuritySignature /t REG_DWORD /d 0 /f
 reg add "HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters" /v AllowInsecureGuestAuth /t REG_DWORD /d 1 /f
 
+REM 關閉 Windows Defender 防火牆（私人／公用／網域三個設定檔全關）
+REM 2026-12-02 阿達指定：截圖裡私人與公用網路都選「關閉 Windows
+REM Defender 防火牆」。注意：這只關防火牆，不是關 Defender 防毒；
+REM 關防火牆會降低防護，只在區網內用。netsh 是支援的寫法，設定
+REM 會寫進登錄檔、重開機後仍有效。網域設定檔也一起關（本機沒加
+REM 網域，所以沒差）。驗證：控制台 → Windows Defender 防火牆 →
+REM 自訂設定，兩邊都應顯示「關閉」。
+netsh advfirewall set allprofiles state off
+
 REM ================= 2. 使用者層級（寫進 Default profile） =================
 REM 新帳號（root、Administrator）首次登入時繼承這些設定。
 reg load HKU\DefaultUser "%SystemDrive%\Users\Default\NTUSER.DAT"
@@ -141,6 +150,18 @@ REM 顯示已知檔案類型的副檔名
 reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" /v HideFileExt /t REG_DWORD /d 0 /f
 REM 桌面顯示「我的電腦」圖示
 reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v {20D04FE0-3AEA-1069-A2D8-08002B30309D} /t REG_DWORD /d 0 /f
+REM 桌面顯示使用者文件、網路、資源回收筒、控制台圖示
+REM （2026-12-02 阿達指定：桌面圖示設定 5 項全勾。值 0=顯示、
+REM 1=隱藏。寫進 Default profile，新帳號首次登入即繼承，桌面
+REM 第一次出現時 5 個圖示就都在，不用登出再登入。GUID 已核對：
+REM 使用者文件 {59031a47-3f72-44a7-89c5-5595fe6b30ee}、網路
+REM {F02C1A0D-BE21-4350-88B0-7367FC96EF3C}、資源回收筒
+REM {645FF040-5081-101B-9F08-00AA002F954E}、控制台
+REM {5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}。）
+reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v {59031a47-3f72-44a7-89c5-5595fe6b30ee} /t REG_DWORD /d 0 /f
+reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v {F02C1A0D-BE21-4350-88B0-7367FC96EF3C} /t REG_DWORD /d 0 /f
+reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v {645FF040-5081-101B-9F08-00AA002F954E} /t REG_DWORD /d 0 /f
+reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel" /v {5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0} /t REG_DWORD /d 0 /f
 REM 啟動到桌面（Win11 本來就進桌面；截圖有勾，照寫）
 reg add "HKU\DefaultUser\Software\Microsoft\Windows\CurrentVersion\Explorer\StartPage" /v OpenAtLogon /t REG_DWORD /d 0 /f
 REM 新建快捷方式不加「快捷方式」字樣

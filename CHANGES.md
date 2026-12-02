@@ -312,6 +312,18 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、函數定義與呼叫對照）；FOD 邏輯以 Python 模擬驗過（6 功能＋2 特徵全成功、NetFx3 下載失敗跳過不卡住、任一回 3010 觸發重開、重開上限 2 次）。VM 上沒有 PowerShell 與真 Windows，DISM 實際安裝、進度條 8 項計數都要等下次真機重灌驗。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §19（auto-login 已佔 §18）。
 
+### 20. 桌面圖示 5 項全顯示＋關閉 Windows Defender 防火牆＋開始功能表 5 項全關（2026-12-02，`windows-custom-setup.bat`、`tools/first-boot-logon.ps1`）
+
+- 為什麼：2026-12-02 乾淨重灌完成後，阿達用截圖指定三批設定，下次重灌要自動做好，不用手動設：(1) 桌面圖示設定 5 項全勾（本機、使用者文件、網路、資源回收筒、控制台）；(2) 私人與公用網路的 Windows Defender 防火牆都關閉；(3) 個人化 > 開始 5 項全關（最近新增的應用程式、建議的檔案／最近使用的檔案／捷徑清單項目、提示／捷徑／新應用程式建議、常用應用程式、帳戶相關通知）。
+- 改了什麼：
+  (a) 桌面圖示：`windows-custom-setup.bat` 第 2 節（Default profile）補上其餘 4 個 GUID（本機原本就有了）：使用者文件 `{59031a47-3f72-44a7-89c5-5595fe6b30ee}`、網路 `{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}`、資源回收筒 `{645FF040-5081-101B-9F08-00AA002F954E}`、控制台 `{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}`，值都是 DWORD 0（0=顯示、1=隱藏），寫進 `HKU\DefaultUser\...\HideDesktopIcons\NewStartPanel`。GUID 已用兩個獨立來源核對過（sysadmin.co.in、fastfetch 文件）。
+  (b) 防火牆：同檔第 1 節（系統層級）加 `netsh advfirewall set allprofiles state off`（Microsoft Learn 文件語法），私人／公用／網域三個設定檔全關。只關防火牆，不是關 Defender 防毒；防火牆服務本身不停（Microsoft 明說停服務是不支援的做法）。
+  (c) 開始功能表：`tools/first-boot-logon.ps1` 新增 `Set-StartMenuSettings`，在首次登入時以登入的使用者身分寫 8 個 HKCU 的 DWORD 0：`HKCU\...\CurrentVersion\Start` 的 `ShowRecentList`（最近新增的應用程式）、`ShowFrequentList`（常用應用程式）、`ShowSuggestedFiles`（建議的檔案）；`HKCU\...\Explorer\Advanced` 的 `Start_TrackDocs`（最近使用的檔案／捷徑清單項目）、`Start_TrackProgs`（常用應用程式背後的追蹤）、`Start_IrisRecommendations`（提示／捷徑／新應用程式建議）、`Start_AccountNotifications`（帳戶相關通知）；`HKCU\...\ContentDeliveryManager` 的 `SubscribedContent-338388Enabled`（開始偶爾顯示的建議，同一批建議的後端）。每個開關對應的值都已核對過（Winhance 文件列出每個開關的登錄值，ElevenForum、Setup Foundry、Win11Debloat 交叉確認）。
+- 為什麼放這裡：桌面圖示與防火牆放在 `windows-custom-setup.bat`（首次開機、SYSTEM 身分、SetupComplete、首次登入之前跑）。防火牆是系統層級設定，SYSTEM 就能改；桌面圖示是 HKCU 設定，但這裡寫的是 Default 使用者的登錄檔（`reg load HKU\DefaultUser`），新帳號（root）首次登入時從 Default 繼承，所以第一次出現的桌面 5 個圖示就都在，不用等登入後再改、不用重整 Explorer、不用登出再登入（沿用檔案裡原本就有的「本機」圖示那一行）。開始功能表也是 HKCU 設定，但它是登入後才要套用的使用者偏好，放在 `first-boot-logon.ps1`（RunOnce、登入的使用者身分），在語言檢查之前就先跑（冪等，語言已是繁中時也會跑；語言還沒裝好重掛 RunOnce 時下次登入再跑一次也沒關係）。沒有動 `first-boot-setup.ps1` 的狀態機、沒有動進度條（跟 FoD §19 不衝突）。
+- 安全提醒：關防火牆是阿達明確指定的（截圖為證），不是預設建議；關防火牆會降低防護，只在區網內用。沒有動 Defender 防毒（即時保護、WinDefend 服務）——那條線 2026-12-02 已結案不做了。
+- 驗證：.bat 維持 UTF-8 with BOM＋CRLF＋開頭 chcp 65001（本檔既有慣例，中文只在 REM 註解與既有的登錄值字串裡，新增的執行命令全是 ASCII）；netsh 語法已對 Microsoft Learn 文件核對；5 個桌面圖示 GUID 已核對；.ps1 維持純 ASCII＋CRLF，括號平衡，`Set-StartMenuSettings` 有定義且有呼叫，8 個值每一個都有寫入與失敗寫 log 的路徑。VM 上沒有真 Windows，桌面圖示真的出現、防火牆真的關閉、開始功能表 5 項真的全關要等下次真機重灌驗。驗證方法：桌面看 5 個圖示在不在；控制台 → Windows Defender 防火牆 → 自訂設定，兩邊都應顯示「關閉」，或跑 `netsh advfirewall show allprofiles state`；設定 → 個人化 → 開始，5 項都應是關閉。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §20（§18 auto-login、§19 FoD 已推）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
