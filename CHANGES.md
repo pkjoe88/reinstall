@@ -280,6 +280,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.ps1 靜態檢查通過（括號平衡、結構檢查）；進度對照以模擬驗過（6 階段→0/17/33/50/67/100%、FOD 子進度、DONE 自動關、無狀態檔 30 分鐘逾時關閉）；trans.sh `bash -n` 通過。VM 上沒有 PowerShell 與真 Windows，.ps1 語法解析、WinForms 視窗實際顯示、重開後再出現、DONE 自動關都要等下次真機重灌驗。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），§15 是 OOBE 全自動跳過，本節為 §16。
 
+### 17. 首次開機自動重開：DISM 回 3010 時自動重開（2026-12-02，`tools/first-boot-setup.ps1`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：2026-12-02 實機驗證，UPD2（KB5132061）的 DISM 回傳 exit 3010（裝好、要重開才生效），但腳本只寫 log「No reboot for this stage」就繼續跑 DRIVER 到 DONE、刪掉排程任務，完全沒重開。更新裝好了卻沒生效，要使用者手動重開。阿達要的是無人值守，下次要自動重開。
+- 改了什麼：
+  (a) `Invoke-UpdateStage`：DISM 回 3010（或 1641，`$RebootExitCodes`）時回傳 "REBOOT"（之前只有 exit 0 和逾時才回 "REBOOT"，3010 被當成失敗走 "NEXT"）。這是根因：3010 是「裝好、要重開」，不是失敗。
+  (b) 主迴圈的 REBOOT 分支加防呆：同一階段最多重開 2 次（`$MaxRebootsPerStage = 2`，用 attempts 當計數）。第 3 次再要求重開時寫 log 警告、不重開、直接往下跑，不會無限迴圈。重開前一定先把下一階段寫進 state.txt（`Set-State` 在 `shutdown.exe` 之前），否則重開後會重跑同一階段。
+  (c) UPD1（KB5043080）失敗不重開：它的 exit 552 不在 `$RebootExitCodes` 裡，所以還是走 "NEXT"；只有真正要重開的碼（3010／1641）才重開。
+  (d) 順手修掉 `Invoke-UpdateStage` 失敗訊息裡誤導的括號（之前 UPD2 失敗也寫「KB5043080 errors are often 'already installed'」）。
+- 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、函數定義與呼叫對照）；狀態機邏輯以 Python 模擬驗過（UPD2 3010 重開 1 次接 DRIVER、UPD1 552 不重開、UPD2 回 0 照樣重開、同一階段重開上限 2 次、狀態寫不進去卡住時重開 2 次後不重開直接往下）。VM 上沒有 PowerShell 與真 Windows，.ps1 語法解析、shutdown 實際重開、重開後排程任務接續都要等下次真機重灌驗。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §17。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

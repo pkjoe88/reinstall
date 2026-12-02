@@ -17,9 +17,16 @@
 #   DONE    Remove the scheduled task; copy the log to DATA if present.
 #
 # Any stage may be skipped (missing files, no network). Failures are
-# logged and never block the desktop. At most 2 reboots (one per
-# update). A state file records progress so a reboot resumes at the
-# next stage. Each stage is attempted at most 3 times.
+# logged and never block the desktop. When DISM reports that an
+# update installed but needs a reboot (exit 3010, or 1641), the
+# script saves the next stage, logs, and reboots automatically; the
+# scheduled task resumes at the next stage after the reboot. A stage
+# may trigger at most 2 reboots; if it asks for a third, the script
+# logs a warning and continues without rebooting (no infinite reboot
+# loop). KB5043080 (UPD1) is superseded: its failure (e.g. exit 552)
+# is expected and never triggers a reboot. A state file records
+# progress so a reboot resumes at the next stage. Each stage is
+# attempted at most 3 times.
 #
 # Log: C:\first-boot-automation\first-boot.log
 # State: C:\first-boot-automation\state.txt ("STAGE|ATTEMPTS")
@@ -46,6 +53,8 @@ $KB2Pattern = "windows11.0-kb5132061-x64_*.msu"
 $KB2Sha256 = "8966A4EA203519C0E082DC1193580B723EC86E21BD72009AC9781E8014AE798B"
 $Stages = @("LANG", "FOD", "UPD1", "UPD2", "DRIVER", "DONE")
 $MaxAttempts = 3
+$MaxRebootsPerStage = 2
+$RebootExitCodes = @(3010, 1641)
 
 $Capabilities = @(
     "Language.Basic~~~zh-TW~0.0.1.0",
@@ -269,8 +278,11 @@ function Invoke-UpdateStage {
         Write-Log ("[{0}] {1} installed." -f $Stage, $KbName)
         Write-Log ("[{0}] Rebooting to apply the update..." -f $Stage)
         return "REBOOT"
+    } elseif ($r.ExitCode -in $RebootExitCodes) {
+        Write-Log ("[{0}] {1} installed, but DISM returned exit code {2} (reboot required). Rebooting to apply the update..." -f $Stage, $KbName, $r.ExitCode)
+        return "REBOOT"
     } else {
-        Write-Log ("[{0}] WARNING: DISM returned exit code {1} for {2}. No reboot for this stage; continuing (KB5043080 errors are often 'already installed')." -f $Stage, $r.ExitCode, $KbName)
+        Write-Log ("[{0}] WARNING: DISM returned exit code {1} for {2}. No reboot for this stage; continuing (the update may already be installed or not applicable)." -f $Stage, $r.ExitCode, $KbName)
         return "NEXT"
     }
 }
@@ -372,10 +384,21 @@ try {
         $nextIndex = $Stages.IndexOf($stage) + 1
         $nextStage = $Stages[$nextIndex]
         if ($result -eq "REBOOT") {
-            Set-State -Stage $nextStage -Attempts 0
-            Write-Log ("Rebooting in 60 seconds to continue with {0}..." -f $nextStage)
-            & shutdown.exe /r /t 60 /c "First-boot automation: continuing after reboot."
-            exit 0
+            # Attempts doubles as the per-stage reboot counter: a stage
+            # that returns REBOOT is only re-run if its state was not
+            # advanced, so each attempt that returns REBOOT is one
+            # reboot for that stage. Cap it so a stage that keeps
+            # asking for a reboot cannot loop forever. The state is
+            # always written (to the next stage) BEFORE rebooting,
+            # otherwise the same stage would run again after reboot.
+            $rebootsThisStage = $state.Attempts + 1
+            if ($rebootsThisStage -le $MaxRebootsPerStage) {
+                Set-State -Stage $nextStage -Attempts 0
+                Write-Log ("Rebooting in 60 seconds to continue with {0} (stage {1} requested a reboot; reboot {2} of {3} allowed for this stage)..." -f $nextStage, $stage, $rebootsThisStage, $MaxRebootsPerStage)
+                & shutdown.exe /r /t 60 /c "First-boot automation: continuing after reboot."
+                exit 0
+            }
+            Write-Log ("WARNING: Stage {0} has already requested a reboot {1} times (attempt {2}); the per-stage reboot cap ({3}) is reached. Not rebooting; continuing with {4} instead." -f $stage, $MaxRebootsPerStage, $rebootsThisStage, $MaxRebootsPerStage, $nextStage)
         }
         $state = @{ Stage = $nextStage; Attempts = 0 }
         Set-State -Stage $nextStage -Attempts 0
