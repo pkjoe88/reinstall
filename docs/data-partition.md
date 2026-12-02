@@ -63,7 +63,11 @@ GitHub；DATA 建好之後，GitHub 就用不到了。
 
 - 更新檔：首次開機自動化（見 `docs/first-boot-automation.md`）要的兩個
   .msu 放在 DATA 槽的 `updates\`：KB5043080 與 KB5132061，裝之前驗
-  SHA-256。放一次就好，重灌不會清掉。
+  SHA-256。放一次就好，重灌不會清掉。可以用
+  `tools/download-updates.ps1` 自動下載（DATA 建好後在目標機用系統
+  管理員身分跑；BITS 續傳、抓完驗 SHA；KB5043080 可選、KB5132061
+  必要——2026-12-02 實機驗證 KB5132061 可直接裝在 26100.1742 上，
+  不需要先裝 KB5043080）。
 - 首次開機 log：跑完會複一份到 `X:\first-boot-automation\first-boot.log`。
 - 驅動備份也放 DATA 槽根目錄（`X:\intel-nic-driver.zip`）。
 
