@@ -217,6 +217,16 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   無密碼分享用；會降低 SMB 安全性，只在區網內用）。
 - 驗證：bat 逐行讀回；UTF-8 with BOM＋純 CRLF 已確認。未實測（需下次重灌）。
 
+### 10. 重灌前網卡驅動備份上 GitHub（2026-12-02，`tools/backup-nic-driver.ps1`、`trans.sh`；文件 `docs/driver-backup.md`）
+
+- 為什麼：2026-11-27 Intel 下載頁改版抓不到直鏈；2026-12-02 瀏覽器下載流程也觸發不了（頁面打得開、檔案 60 秒沒開始下載），兩次都在驅動這步卡住。Intel 直鏈還會被 AWS WAF 擋 curl，只能走瀏覽器下載。以後每次重灌前，先在舊 Windows 把正在用的網卡驅動匯出傳上 GitHub，重灌時 Intel 掛了就改抓 GitHub，不再看 Intel 臉色。
+- 改了什麼：
+  (a) 新增 `tools/backup-nic-driver.ps1`（重灌前在目標機用系統管理員身分跑）：找狀態為 Up 的實體網卡 → 用 Win32_PnPSignedDriver 對到驅動包 → 第三方驅動（oemXX.inf）用 `pnputil /export-driver` 匯出，內建驅動從 DriverStore FileRepository 資料夾複製 → 壓成固定檔名 `intel-nic-driver.zip` → 用 `gh release upload` 傳到 fork 的 GitHub Releases。Tag 用驅動版本＋日期（`intel-nic-<版本>-<yyyymmdd>`，版本取匯出驅動的 DriverVersion）；同版本已傳過就跳過不重傳；同時把 `nic-driver-latest` 指標 Release 更新到最新版。gh 沒裝或沒登入時印出手工步驟、不靜默失敗。注意：第一次要在目標機跑一次 `gh auth login`。
+  (b) `trans.sh` 的 `add_driver_intel_nic()` 加 GitHub 備援：瀏覽器下載失敗時改抓 `releases/download/nic-driver-latest/intel-nic-driver.zip`（GitHub 不擋 curl，走一般下載）；解壓後沒有 .inf 時也再試一次 GitHub；GitHub 也抓不到就沿用原流程（解壓找不到 .inf 照原樣報錯，不新增失敗模式）。備份包是匯出的驅動資料夾（平鋪版式、沒有 Intel 安裝包的 Win<arch>/<NDIS> 目錄結構），所以加了一段 flat-layout 搜尋：只有 Intel 版式完全沒注入時才跑，用同樣的 VEN/DEV 相容 ID 在 $drv/intel 下不限制路徑找 .inf 注入；已注入的由 cp_drivers 去重。
+- 還缺什麼：這次沒有任何驅動包可上傳——舊 Windows 已經被蓋掉（192.168.8.32 正在重灌），`nic-driver-latest` 指標 Release 與第一包驅動要等安裝完成、從新系統跑一次備份腳本後才有。在那之前 trans.sh 的 GitHub 備援抓不到檔案會直接跳過、走原流程（等同沒有備援），不影響現有安裝。
+- 驗證：`bash -n` 通過（trans.sh）；.ps1 只做了靜態檢查（純 ASCII、CRLF、括號平衡、每步都有檢查與報錯），VM 上沒有 PowerShell，沒真的跑過；第一次實測是裝完後從新系統跑備份腳本。trans.sh 的 GitHub 備援第一次實測要等下次 Intel 下載失敗時（或手動測）。
+- 編號注意：另有一份未推出的 fix #7 草稿（GRUB 內嵌 early config）也佔了 §10；它若日後要推，須改編為 §11，不能覆蓋本節。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

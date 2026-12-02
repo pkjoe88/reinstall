@@ -1,0 +1,210 @@
+# backup-nic-driver.ps1
+# Back up the network adapter drivers currently in use and upload them to
+# the pkjoe88/reinstall fork's GitHub Releases, BEFORE running reinstall.bat.
+#
+# Run this on the target machine, in an elevated (Run as administrator)
+# PowerShell window, while the old Windows is still running:
+#   powershell -ExecutionPolicy Bypass -File tools\backup-nic-driver.ps1
+#
+# First time on a machine, log in to GitHub once with the gh CLI:
+#   gh auth login
+#
+# What it does:
+#   1. Finds the physical network adapters that are up (in use).
+#   2. Maps each adapter to its driver package: third-party drivers
+#      (oemXX.inf) are exported with pnputil; inbox drivers are copied
+#      from their DriverStore FileRepository folder.
+#   3. Zips the exported packages as intel-nic-driver.zip (fixed name;
+#      the driver version is in the release tag, not the file name).
+#   4. Uploads the zip to GitHub Releases as tag
+#      intel-nic-<DriverVersion>-<yyyymmdd>. If that driver version was
+#      already uploaded, the upload is skipped. The nic-driver-latest
+#      pointer release is updated to the new zip; trans.sh downloads that
+#      release if the Intel website download fails during reinstall.
+#
+# Exit codes: 0 = backed up (or already backed up, nothing to do);
+# 1 = failed (the message says what to do next).
+# All output is in English. This script is pure ASCII with CRLF endings.
+
+$ErrorActionPreference = "Stop"
+
+$Repo = "pkjoe88/reinstall"
+$AssetName = "intel-nic-driver.zip"
+$LatestTag = "nic-driver-latest"
+$WorkDir = Join-Path $env:TEMP "nic-driver-backup"
+$ExportDir = Join-Path $WorkDir "drivers"
+$ZipPath = Join-Path $WorkDir $AssetName
+
+function Fail([string]$Message) {
+    throw $Message
+}
+
+try {
+    Write-Host "[1/7] Checking administrator rights..."
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Fail "Please run this script as administrator (right-click PowerShell -> Run as administrator). pnputil export needs admin rights."
+    }
+    Write-Host "      Running as administrator."
+
+    Write-Host "[2/7] Finding network adapters in use..."
+    $adapters = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq "Up" })
+    if ($adapters.Count -eq 0) {
+        Write-Host "      No adapter is up. Falling back to all physical adapters."
+        $adapters = @(Get-NetAdapter -Physical)
+    }
+    if ($adapters.Count -eq 0) {
+        Fail "No physical network adapter found on this machine."
+    }
+    foreach ($a in $adapters) {
+        Write-Host ("      Adapter: {0}  Status: {1}" -f $a.InterfaceDescription, $a.Status)
+    }
+
+    Write-Host "[3/7] Mapping adapters to driver packages..."
+    $drivers = @()
+    foreach ($a in $adapters) {
+        $dev = Get-PnpDevice -Class Net -Status OK | Where-Object { $_.FriendlyName -eq $a.InterfaceDescription } | Select-Object -First 1
+        if ($null -eq $dev) {
+            Fail ("Cannot find PnP device for adapter: {0}" -f $a.InterfaceDescription)
+        }
+        $signed = Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceID -eq $dev.InstanceId } | Select-Object -First 1
+        if ($null -eq $signed) {
+            $signed = Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.Description -eq $a.InterfaceDescription } | Select-Object -First 1
+        }
+        if ($null -eq $signed) {
+            Fail ("Cannot find signed driver for adapter: {0} (InstanceId: {1})" -f $a.InterfaceDescription, $dev.InstanceId)
+        }
+        Write-Host ("      {0} -> {1}  version {2}  provider {3}" -f $a.InterfaceDescription, $signed.InfName, $signed.DriverVersion, $signed.DriverProviderName)
+        $drivers += [PSCustomObject]@{
+            Adapter    = $a.InterfaceDescription
+            InfName    = $signed.InfName
+            Version    = $signed.DriverVersion
+            Provider   = $signed.DriverProviderName
+            InstanceId = $dev.InstanceId
+        }
+    }
+    # Dedupe by InfName: two ports can share one driver package.
+    $drivers = @($drivers | Sort-Object InfName -Unique)
+
+    Write-Host "[4/7] Exporting driver packages..."
+    if (Test-Path $WorkDir) { Remove-Item $WorkDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $ExportDir | Out-Null
+    foreach ($d in $drivers) {
+        $base = [System.IO.Path]::GetFileNameWithoutExtension($d.InfName)
+        $dest = Join-Path $ExportDir $base
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        if ($d.InfName -match "^oem\d+\.inf$") {
+            Write-Host ("      Exporting {0} with pnputil..." -f $d.InfName)
+            pnputil /export-driver $d.InfName $dest
+            if ($LASTEXITCODE -ne 0) {
+                Fail ("pnputil /export-driver {0} failed with exit code {1}." -f $d.InfName, $LASTEXITCODE)
+            }
+        } else {
+            Write-Host ("      {0} is an inbox driver; copying its DriverStore folder..." -f $d.InfName)
+            $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
+            $candidates = @(Get-ChildItem $repo -Directory | Where-Object { $_.Name -like "$base.inf_*" -and (Test-Path (Join-Path $_.FullName $d.InfName)) })
+            if ($candidates.Count -eq 0) {
+                Fail ("Cannot find DriverStore folder for inbox driver {0}." -f $d.InfName)
+            }
+            $src = ($candidates | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+            Write-Host ("      Copying from {0} ..." -f $src)
+            Copy-Item (Join-Path $src "*") $dest -Recurse -Force
+        }
+        $infCount = @(Get-ChildItem $dest -Recurse -Filter "*.inf").Count
+        if ($infCount -eq 0) {
+            Fail ("Exported driver folder has no .inf file: {0}" -f $dest)
+        }
+        Write-Host ("      Exported {0} ({1} .inf file(s)) to {2}" -f $d.InfName, $infCount, $dest)
+    }
+
+    Write-Host "[5/7] Zipping driver packages..."
+    if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+    Compress-Archive -Path (Join-Path $ExportDir "*") -DestinationPath $ZipPath -Force
+    if (-not (Test-Path $ZipPath)) {
+        Fail ("Compress-Archive did not create {0}." -f $ZipPath)
+    }
+    $zipSize = (Get-Item $ZipPath).Length
+    if ($zipSize -le 0) {
+        Fail ("Zip file is empty: {0}." -f $ZipPath)
+    }
+    Write-Host ("      Created {0} ({1} bytes)." -f $ZipPath, $zipSize)
+
+    Write-Host "[6/7] Checking GitHub CLI (gh)..."
+    $version = ($drivers | Sort-Object InfName | Select-Object -First 1).Version
+    $date = Get-Date -Format "yyyyMMdd"
+    $tag = "intel-nic-$version-$date"
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    if ($null -eq $gh) {
+        Write-Host "      gh CLI is not installed. The driver zip is ready; upload it manually:"
+        Write-Host "        1. Install gh: winget install GitHub.cli"
+        Write-Host "        2. Log in once: gh auth login"
+        Write-Host ("        3. Upload: gh release create {0} --repo {1} --title 'NIC driver backup {0}' --notes 'Backed up by tools/backup-nic-driver.ps1' '{2}'" -f $tag, $Repo, $ZipPath)
+        Write-Host ("        4. Update the latest pointer: gh release upload {0} '{1}' --repo {2} --clobber" -f $LatestTag, $ZipPath, $Repo)
+        Write-Host ("      Zip kept at: {0}" -f $ZipPath)
+        exit 1
+    }
+    gh auth status --hostname github.com
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "      gh is installed but not logged in. Log in once and re-run this script:"
+        Write-Host "        gh auth login"
+        Write-Host ("      Zip kept at: {0}" -f $ZipPath)
+        exit 1
+    }
+    Write-Host "      gh is installed and logged in."
+
+    Write-Host ("[6/7] Checking whether driver version {0} was already uploaded..." -f $version)
+    $existingTags = @(gh release list --repo $Repo --limit 100 --json tagName --jq ".[].tagName")
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ("      Could not list releases (gh exit code {0}); will upload anyway." -f $LASTEXITCODE)
+        $existingTags = @()
+    }
+    $prefix = "intel-nic-$version-"
+    $already = @($existingTags | Where-Object { $_ -like "$prefix*" })
+    if ($already.Count -gt 0) {
+        Write-Host ("      Version {0} was already uploaded as {1}; skipping upload." -f $version, ($already -join ", "))
+        Write-Host ("      Zip kept at: {0}" -f $ZipPath)
+        exit 0
+    }
+
+    Write-Host ("[7/7] Uploading to GitHub Releases as {0}..." -f $tag)
+    $notes = @(
+        "NIC driver backup, exported on $date from $env:COMPUTERNAME.",
+        "Created by tools/backup-nic-driver.ps1. Run it before reinstall.bat;",
+        "trans.sh downloads the latest backup from the nic-driver-latest release",
+        "if the Intel website download fails.",
+        ""
+    ) -join "`n"
+    foreach ($d in ($drivers | Sort-Object InfName)) {
+        $notes += ("- {0}: {1} version {2} ({3})" -f $d.Adapter, $d.InfName, $d.Version, $d.Provider) + "`n"
+    }
+    gh release create $tag --repo $Repo --title "NIC driver backup $tag" --notes $notes $ZipPath
+    if ($LASTEXITCODE -ne 0) {
+        Fail ("gh release create {0} failed with exit code {1}." -f $tag, $LASTEXITCODE)
+    }
+    Write-Host ("      Uploaded {0} to release {1}." -f $AssetName, $tag)
+
+    gh release view $LatestTag --repo $Repo | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ("      Creating pointer release {0}..." -f $LatestTag)
+        gh release create $LatestTag --repo $Repo --title "NIC driver backup (latest)" --notes "Pointer to the latest backed-up NIC driver package. Updated by tools/backup-nic-driver.ps1; trans.sh downloads this release if the Intel website download fails."
+        if ($LASTEXITCODE -ne 0) {
+            Fail ("gh release create {0} failed with exit code {1}." -f $LatestTag, $LASTEXITCODE)
+        }
+    }
+    gh release upload $LatestTag $ZipPath --repo $Repo --clobber
+    if ($LASTEXITCODE -ne 0) {
+        Fail ("gh release upload to {0} failed with exit code {1}." -f $LatestTag, $LASTEXITCODE)
+    }
+    Write-Host ("      Updated pointer release {0}." -f $LatestTag)
+
+    Write-Host ""
+    Write-Host "DONE. Driver backup uploaded:"
+    Write-Host ("  Release: https://github.com/{0}/releases/tag/{1}" -f $Repo, $tag)
+    Write-Host ("  Latest:  https://github.com/{0}/releases/download/{1}/{2}" -f $Repo, $LatestTag, $AssetName)
+    Write-Host ("  Zip kept at: {0}" -f $ZipPath)
+    exit 0
+} catch {
+    Write-Host ""
+    Write-Host ("FAILED: {0}" -f $_.Exception.Message)
+    exit 1
+}

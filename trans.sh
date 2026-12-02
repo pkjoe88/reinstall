@@ -7426,6 +7426,18 @@ install_windows() {
         fi
     }
 
+    # 從 fork GitHub Releases 的 nic-driver-latest 指標抓備份的網卡驅動包。
+    # 備份腳本（tools/backup-nic-driver.ps1）每次重灌前把正在用的網卡驅動
+    # 匯出上傳成版本化 Release（intel-nic-<版本>-<日期>），同時把
+    # nic-driver-latest 指標更新到最新版；這裡只認固定網址，不解析 API。
+    # GitHub 不擋 curl，走一般下載即可，不用瀏覽器下載。
+    download_github_nic_driver() {
+        local path=$1
+        local url="https://github.com/pkjoe88/reinstall/releases/download/nic-driver-latest/intel-nic-driver.zip"
+        # grace=true：失敗只回傳 1，不直接退出，讓呼叫方決定下一步
+        download "$url" "$path" false true
+    }
+
     add_driver_intel_nic() {
         info "Add drivers: Intel NIC"
 
@@ -7481,7 +7493,14 @@ install_windows() {
 
         # 注意 intel 禁止了 aria2 下载
         # 还使用了 aws waf，要用浏览器通过 js 获取 aws-waf-token cookie 才能下载
-        download_via_browser "$url" $drv/intel.zip
+        # 瀏覽器下載失敗時（2026-12-02：頁面打得開但檔案一直沒開始下載，
+        # 60 秒逾時重試 5 次都一樣），改抓 GitHub Releases 上的備份包；
+        # GitHub 也抓不到時，沿用原流程（後面解壓找不到 .inf 會照原樣報錯，
+        # 不新增失敗模式）。
+        if ! download_via_browser "$url" $drv/intel.zip; then
+            warn "Intel driver download via browser failed, trying GitHub backup"
+            download_github_nic_driver $drv/intel.zip || warn "GitHub backup download failed too, continuing with Intel flow"
+        fi
 
         # inf 可能是 UTF-16 LE？因此用 rg 搜索
         # 用 busybox unzip 解压 win10 驱动时，路径和文件名会粘在一起
@@ -7517,6 +7536,16 @@ install_windows() {
         fi
 
         # 由于上面使用了 || true，因此确认下解压后是否有 inf 文件
+        # 解壓後沒有 .inf（瀏覽器下載到錯誤頁面、或 Intel 包結構異常）時，
+        # 再試一次 GitHub 備份包；GitHub 也沒有才照原樣報錯。
+        if ! is_have_inf_in_intel_dir; then
+            warn "No .inf file in Intel driver package, trying GitHub backup"
+            rm -rf $drv/intel
+            if download_github_nic_driver $drv/intel.zip; then
+                unzip -o -d $drv/intel/ $drv/intel.zip || true
+                convert_backslashes $drv/intel
+            fi
+        fi
         if ! is_have_inf_in_intel_dir; then
             error_and_exit "No .inf file found in intel driver package"
         fi
@@ -7548,6 +7577,11 @@ EOF
             client) grep -E ' (NDIS|W)[0-9]' ;;
             server) grep -E ' (NDIS|WS)[0-9]' ;;
             esac)
+
+        # GitHub 備份包是匯出的驅動資料夾（平鋪版式，沒有 Intel 安裝包的
+        # Win<arch>/<NDIS> 目錄結構），下面的路徑限定搜尋找不到它；
+        # 用旗標記住是否已注入任何網卡驅動，沒注入才走後面的 flat-layout 搜尋。
+        nic_injected=false
 
         for ethx in $(get_eths); do
             sys_dir=$(get_sys_dir_for_eth $ethx)
@@ -7582,11 +7616,41 @@ EOF
                         for inf in $infs; do
                             cp_drivers $inf
                         done
+                        nic_injected=true
                         break
                     fi
                 fi
             done < <(echo "$min_support_map" | tac) # 倒序
         done
+
+        # Intel 版式沒注入任何驅動時，再用不限制路徑的方式找一次：
+        # GitHub 備份包是 pnputil 匯出的驅動資料夾，.inf 直接放在子目錄下，
+        # 沒有 Win<arch>/<NDIS> 層級。只在完全沒注入時跑，避免重複注入
+        # 或誤抓錯誤架構的 .inf；已注入的 .inf 會由 cp_drivers 內部的
+        # copyed_infs 去重，不會重複。
+        if ! $nic_injected; then
+            warn "No Intel-layout driver injected, trying flat-layout backup package"
+            for ethx in $(get_eths); do
+                sys_dir=$(get_sys_dir_for_eth $ethx)
+                ven=$(cat $sys_dir/vendor | sed 's/^0x//')
+                dev=$(cat $sys_dir/device | sed 's/^0x//')
+                subsys=$(cat $sys_dir/subsystem_device $sys_dir/subsystem_vendor | sed 's/^0x//' | tr -d '\n')
+                rev=$(cat $sys_dir/revision | sed 's/^0x//')
+                compatible_ids="VEN_$ven&DEV_$dev&SUBSYS_$subsys&REV_$rev"
+                compatible_ids="$compatible_ids|VEN_$ven&DEV_$dev&SUBSYS_$subsys"
+                compatible_ids="$compatible_ids|VEN_$ven&DEV_$dev&REV_$rev"
+                compatible_ids="$compatible_ids|VEN_$ven&DEV_$dev"
+                if infs=$(find $drv/intel -type f -iname "*.inf" -exec rg -iwl "$compatible_ids" {} \; | grep .); then
+                    for inf in $infs; do
+                        cp_drivers $inf
+                    done
+                    nic_injected=true
+                fi
+            done
+            if ! $nic_injected; then
+                warn "No matching Intel NIC driver found in downloaded package"
+            fi
+        fi
 
         apk del unzip ripgrep
     }
