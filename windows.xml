@@ -168,11 +168,16 @@
             </UserAccounts>
             <OOBE>
                 <HideEULAPage>true</HideEULAPage>
-                <!-- 文档说请勿使用 SkipMachineOOBE 设置自动执行 OOBE -->
-                <!-- 但是 Azure 的系统镜像也是用了 SkipMachineOOBE -->
-                <!-- https://learn.microsoft.com/windows-hardware/customize/desktop/automate-oobe -->
-                <SkipMachineOOBE>true</SkipMachineOOBE>
-                <SkipUserOOBE>true</SkipUserOOBE>
+                <!-- 跳过 OOBE：不要用已廢棄的 SkipMachineOOBE／SkipUserOOBE。
+                     Win11 24H2 已忽略它們，且 SkipMachineOOBE=true 時
+                     ProtectYourPC 會被忽略，導致「選擇裝置隱私設定」頁仍跳出。
+                     改用各頁面獨立設定（Microsoft「Automate OOBE」建議做法）。
+                     https://learn.microsoft.com/windows-hardware/customize/desktop/automate-oobe -->
+                <HideOEMRegistrationScreen>true</HideOEMRegistrationScreen>
+                <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+                <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+                <!-- 3 = 關閉 Express 設定：6 項隱私全關，跳過隱私設定頁 -->
+                <ProtectYourPC>3</ProtectYourPC>
             </OOBE>
             <!-- 不设置时区，则使用镜像的默认时区 -->
             <!-- <TimeZone>China Standard Time</TimeZone> -->

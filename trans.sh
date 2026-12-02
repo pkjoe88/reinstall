@@ -3996,6 +3996,23 @@ EOF
         warn "first-boot automation scripts not found, skip"
     fi
 
+    # 10. OOBE 專用 unattend.xml（fork 專屬，防禦性備份）
+    #    將已替換好的 autounattend.xml 複製一份到 install.wim 內的
+    #    Windows\Panther\Unattend.xml。setup.exe 會把 windows.xml 快取到
+    #    Panther（內容相同，覆蓋無影響）；若未覆蓋，OOBE 仍會讀到正確設定。
+    #    只在 install_windows() 流程（/tmp/autounattend.xml 存在）時執行，
+    #    modify_os_on_disk() 路徑沒有該檔時跳過。失敗不中斷安裝。
+    if [ -s /tmp/autounattend.xml ]; then
+        panther_xml=$(get_path_in_correct_case "$os_dir/Windows/Panther/Unattend.xml")
+        mkdir -p "$(dirname "$panther_xml")" 2>/dev/null || true
+        if cp /tmp/autounattend.xml "$panther_xml" 2>/dev/null; then
+            unix2dos "$panther_xml" 2>/dev/null || true
+            info "Copied autounattend.xml to Windows\\Panther\\Unattend.xml (OOBE fallback)"
+        else
+            warn "Could not copy unattend.xml to Panther, skip"
+        fi
+    fi
+
     if $use_gpo; then
         # 使用组策略
         scripts_ini=$(get_path_in_correct_case $os_dir/Windows/System32/GroupPolicy/Machine/Scripts/scripts.ini)

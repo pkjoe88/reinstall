@@ -259,6 +259,16 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、引號成對）；邏輯以模擬跑過（已存在＋SHA 相符→跳過；KB1 下載失敗→警告繼續、結束碼 0；KB2 下載失敗→結束碼 1；SHA 不符→刪檔）。VM 上沒有 PowerShell，.ps1 沒真的跑過；BITS 續傳、Invoke-WebRequest fallback、首次在乾淨目標機跑，都要等下次重灌前實測。
 - 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §14，不能覆蓋 §10、§11、§12 或本節。
 
+### 15. OOBE 全自動跳過：首次開機直接到登入畫面（2026-12-02，`windows.xml`、`trans.sh`）
+
+- 為什麼：2026-12-02 重灌後首次開機停在 OOBE「選擇裝置隱私設定」頁，要手動按 Accept。`windows.xml` 的 oobeSystem 用的是已廢棄的 `SkipMachineOOBE`／`SkipUserOOBE`：Win11 24H2 已忽略它們，且 `SkipMachineOOBE=true` 時 `ProtectYourPC` 會被忽略，導致隱私設定頁仍跳出。阿達要以後重灌全自動：跑完 `reinstall.bat` 一路到登入畫面，不用再按 OOBE。
+- 改了什麼：
+  (a) `windows.xml` 的 oobeSystem／`Microsoft-Windows-Shell-Setup`／`OOBE`：拿掉 `SkipMachineOOBE`／`SkipUserOOBE`，改用各頁面獨立設定（Microsoft「Automate OOBE」建議做法）：`HideEULAPage=true`（不變）、`HideOEMRegistrationScreen=true`、`HideOnlineAccountScreens=true`（不跳 Microsoft 帳號登入）、`HideWirelessSetupInOOBE=true`、`ProtectYourPC=3`（關閉 Express 設定：6 項隱私全關，跳過隱私設定頁）。`UserAccounts` 不動（root／Administrator 由 trans.sh 以 stage-1 輸入的密碼替換，不寫死密碼、不建新使用者）。`windows.xml` 就是 setup.exe 用的應答檔（`/unattend:X:\windows.xml`，並快取到 `C:\Windows\Panther\Unattend.xml`），所以改這裡就生效。
+  (b) `trans.sh` 的 `modify_windows()` 第 10 步（防禦性備份）：把已替換好的 `/tmp/autounattend.xml` 複製一份到 install.wim 內的 `Windows\Panther\Unattend.xml`。setup.exe 會把 windows.xml 快取到 Panther（內容相同，覆蓋無影響）；若未覆蓋，OOBE 仍會讀到正確設定。只在 `install_windows()` 流程（`/tmp/autounattend.xml` 存在）時執行，`modify_os_on_disk()` 路徑跳過；失敗不中斷安裝（warn 後繼續）。
+  (c) 首次開機自動化（§12）不受影響：`SetupComplete.cmd` 在 specialize 結束、OOBE 開始前跑，排程工作 `FirstBootAutomation` 是開機觸發，RunOnce 在首次登入跑；OOBE 跳過後照樣執行，使用者以 root 用 RDP 登入即可。
+- 驗證：兩個 XML 都 well-formed（python ElementTree）；`bash -n` 通過（trans.sh）；DATA 保留檢查第 3249 行未動（`$2+0` 數字比對仍在）；注入邏輯以模擬目錄驗過（檔案確實落在 `Windows\Panther\Unattend.xml`、複本 well-formed）。未實測：OOBE 是否真的跳過、是否直接到登入畫面，需下次重灌實機驗證；若隱私頁仍出現，備案是 specialize 階段預寫隱私登錄值。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），若日後要推用 §14，本節為 §15。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
