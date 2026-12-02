@@ -3985,6 +3985,7 @@ EOF
     #    first-boot-setup.ps1：語言／FoD／更新／驅動匯出（狀態機＋重開接續），
     #    由 windows-first-boot.bat 在 SetupComplete／開機群組原則執行。
     #    first-boot-logon.ps1：首次登入時設定使用者顯示語言（RunOnce）。
+    #    first-boot-progress.ps1：首次登入時在桌面顯示進度條（RunOnce）。
     #    backup-nic-driver.ps1：驅動匯出，首次開機最後一步呼叫。
     #    下載失敗不中斷安裝（grace=true），沒檔案就跳過。
     if download "$confhome/tools/first-boot-setup.ps1" "$os_dir/first-boot-setup.ps1" true true &&
@@ -3994,6 +3995,13 @@ EOF
         bats="$bats windows-first-boot.bat"
     else
         warn "first-boot automation scripts not found, skip"
+    fi
+
+    # 9b. 首次開機進度條（fork 專屬，選用）
+    #    進度條是選用的：下載失敗只代表沒有進度條，不影響自動化本身，
+    #    所以獨立下載，不放進上面四個檔的 && 鏈（否則缺它會讓整組跳過）。
+    if ! download "$confhome/tools/first-boot-progress.ps1" "$os_dir/first-boot-progress.ps1" true true; then
+        warn "first-boot progress UI not found, skip (automation still works)"
     fi
 
     # 10. OOBE 專用 unattend.xml（fork 專屬，防禦性備份）

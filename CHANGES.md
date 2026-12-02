@@ -269,6 +269,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：兩個 XML 都 well-formed（python ElementTree）；`bash -n` 通過（trans.sh）；DATA 保留檢查第 3249 行未動（`$2+0` 數字比對仍在）；注入邏輯以模擬目錄驗過（檔案確實落在 `Windows\Panther\Unattend.xml`、複本 well-formed）。未實測：OOBE 是否真的跳過、是否直接到登入畫面，需下次重灌實機驗證；若隱私頁仍出現，備案是 specialize 階段預寫隱私登錄值。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），若日後要推用 §14，本節為 §15。
 
+### 16. 首次開機進度條：登入時桌面顯示進度（2026-12-02，`tools/first-boot-progress.ps1`、`trans.sh`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：首次開機自動化（§12）在背景以 SYSTEM 跑，沒有視窗，使用者只能開 log 檔看跑到哪。現在登入時桌面會跳出一個進度條視窗，顯示目前階段、進度條與最後幾行 log。
+- 改了什麼：
+  (a) 新增 `tools/first-boot-progress.ps1`（Windows Forms 視窗，登入的使用者身分跑）：每 2 秒讀 `C:\first-boot-automation\state.txt` 與 log，顯示階段名稱（中文）＋進度（6 階段：LANG、FOD、UPD1、UPD2、DRIVER、DONE；FOD 還會數已裝好的功能數讓進度更細）。狀態檔還沒出現時顯示「準備中...」；讀不到也不報錯閃退。
+  (b) 啟動機制是 RunOnce（`FirstBootProgress`）：`first-boot-setup.ps1` 的 `Initialize-FirstBoot` 在每次開機時註冊它；進度條自己啟動時也會重掛一次，所以兩次自動重開後、使用者下次登入時會再出現。狀態變 DONE 時顯示 100%＋「完成」，約 5 秒後自動關掉並刪掉 RunOnce；手動關掉也沒關係，下次登入會再出現。SYSTEM 任務無法在使用者桌面顯示 UI（session 0 隔離），所以進度條一定要另外用登入的身分跑，不能由 SYSTEM 任務直接啟動。
+  (c) `trans.sh` 的 `modify_windows()` 第 9 步之後獨立下載 `tools/first-boot-progress.ps1` 到 C:（grace=true，不放進四個檔的 && 鏈，下載失敗只代表沒有進度條，不影響自動化本身）。
+- 權限與編碼：state.txt／log 由 SYSTEM 寫在 `C:\first-boot-automation\`，目錄繼承 C: 的 ACL（Administrators 完整、Users 可讀），登入的 root（系統管理員）讀得到；UI 讀檔失敗時當作「準備中...」，不閃退。UI 有中文字串，.ps1 用 UTF-8 with BOM 存。
+- 驗證：.ps1 靜態檢查通過（括號平衡、結構檢查）；進度對照以模擬驗過（6 階段→0/17/33/50/67/100%、FOD 子進度、DONE 自動關、無狀態檔 30 分鐘逾時關閉）；trans.sh `bash -n` 通過。VM 上沒有 PowerShell 與真 Windows，.ps1 語法解析、WinForms 視窗實際顯示、重開後再出現、DONE 自動關都要等下次真機重灌驗。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），§15 是 OOBE 全自動跳過，本節為 §16。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

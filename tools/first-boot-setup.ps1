@@ -36,6 +36,7 @@ $LogFile = Join-Path $StateDir "first-boot.log"
 $TaskName = "FirstBootAutomation"
 $ScriptPath = "$env:SystemDrive\first-boot-setup.ps1"
 $LogonScriptPath = "$env:SystemDrive\first-boot-logon.ps1"
+$ProgressScriptPath = "$env:SystemDrive\first-boot-progress.ps1"
 $BackupScriptPath = "$env:SystemDrive\backup-nic-driver.ps1"
 $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
@@ -143,6 +144,14 @@ function Initialize-FirstBoot {
     & reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v FirstBootLogon /t REG_SZ /d $runOnceCmd /f | Out-Null
     if ($LASTEXITCODE -eq 0) { Write-Log "Registered RunOnce entry for the first-logon language script." }
     else { Write-Log "WARNING: could not register the RunOnce entry." }
+    if (Test-Path $ProgressScriptPath) {
+        $progressCmd = "powershell -NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $ProgressScriptPath"
+        & reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v FirstBootProgress /t REG_SZ /d $progressCmd /f | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Log "Registered RunOnce entry for the progress UI." }
+        else { Write-Log "WARNING: could not register the RunOnce entry for the progress UI." }
+    } else {
+        Write-Log "Progress UI script not found; skipping its RunOnce entry."
+    }
 }
 
 function Invoke-LangStage {
