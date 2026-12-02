@@ -1,0 +1,104 @@
+# 首次開機自動化：語言、FoD、更新、驅動匯出
+
+下次重灌後，裝完不用再手動跑語言、FoD、更新、驅動備份。
+首次開機時全部自動跑完（約 30–60 分鐘，看網速），中間會自己重開
+兩次，跑完就停，不會再跑。
+
+## 跑什麼（按順序）
+
+| 階段 | 做什麼 | 需要什麼 |
+|------|--------|----------|
+| LANG | `Install-Language zh-TW`（Windows Update 下載），再設系統地區 | 連網 |
+| FOD | 裝 6 個繁中語言功能（線上 DISM）：Basic、Fonts.Hant、OCR、Handwriting、TextToSpeech、Speech | 連網 |
+| UPD1 | 裝 KB5043080（DATA 槽預放的 .msu），裝好重開機 | DATA 槽有 .msu |
+| UPD2 | 裝 KB5132061（DATA 槽預放的 .msu），裝好重開機 | DATA 槽有 .msu |
+| DRIVER | 跑 `tools/backup-nic-driver.ps1`，把正在用的網卡驅動匯出存進 DATA 槽 | DATA 槽 |
+| DONE | 刪掉排程工作，把 log 複一份到 DATA 槽 | — |
+
+顯示語言是跟著使用者的，SYSTEM 身分改不到登入的使用者。所以
+顯示語言設定是另外一個步驟：首次登入時由 RunOnce 跑
+`tools/first-boot-logon.ps1`（登入的使用者身分），設好語言清單與
+地區；下次登入（或重開）就生效。語言包還沒裝好時，它會自己重掛
+RunOnce、下次登入再試（最多 5 次）。
+
+## 怎麼掛進去的
+
+- `trans.sh` 的 `modify_windows()`（第 9 步）從 fork 下載四個檔到
+  C: 根目錄：`windows-first-boot.bat`、`first-boot-setup.ps1`、
+  `first-boot-logon.ps1`、`backup-nic-driver.ps1`，並把
+  `windows-first-boot.bat` 加進首次開機執行的 bat 清單（跑在
+  `windows-custom-setup.bat` 之後，所以 Defender／UAC／OneDrive
+  調整先跑，語言／FoD／更新後跑）。
+- 首次開機（SetupComplete 或開機群組原則，SYSTEM 身分）跑
+  `windows-first-boot.bat` → 執行 `first-boot-setup.ps1`。
+- `first-boot-setup.ps1` 是狀態機：進度寫在
+  `C:\first-boot-automation\state.txt`（`階段|次數`），重開後由
+  排程工作 `FirstBootAutomation`（SYSTEM，開機觸發）接著跑；每
+  階段最多試 3 次，超過就跳過；最多重開 2 次，不會無限迴圈。
+  同時間只跑一份（mutex），跑完刪掉排程工作。
+
+## 下次重灌前準備（checklist）
+
+1. **建好 DATA 槽**：重灌時 `trans.sh` 會自己在碟尾建（見
+   `docs/data-partition.md`）；想先建好也可以在舊 Windows 用磁碟
+   管理縮 C: 建一顆，label 取 `REINSTALL-DATA`。
+2. **放兩個 .msu 到 DATA 槽的 `updates\` 資料夾**（放一次就好，
+   重灌不會清掉；以後有新的累積更新就換新檔）：
+   - `windows11.0-kb5043080-x64_953449672073f8fb99badb4cc6d5d7849b9c83e8.msu`
+     （533,761,740 bytes）
+     SHA-256：`819632610a101af11c72907fb13ff05b5fb4222c0e263ee9a03bcc1d1d5f26a4`
+   - `windows11.0-kb5132061-x64_aedc878e9e078df2ec7e2cfb98dd5b21831cdbcc.msu`
+     （4,730,812,571 bytes）
+     SHA-256：`8966a4ea203519c0e082dc1193580b723ec86e21bd72009ac9781e8014ae798b`
+   - 檔名只要符合 `windows11.0-kb5043080-x64_*.msu`／
+     `windows11.0-kb5132061-x64_*.msu` 就認得（後面那串雜湊不一樣
+     也沒關係）；裝之前一定先驗 SHA-256，對不上就跳過並寫 log。
+   - 兩個要一起放：KB5043080 一定要先裝，KB5132061 沒有它裝不上。
+3. **跑一次驅動備份**（舊 Windows 還活著時，有 DATA 就存 DATA，
+   見 `docs/driver-backup.md`）。不跑也沒關係：首次開機最後一步
+   會自己匯出一次。
+4. 跑 `reinstall.bat`（`--os-size-gb` 照舊）。
+
+## 首次開機會看到什麼
+
+- 機器在首次登入前就開始跑（語言下載＋FoD 約 10–20 分鐘），然後
+  為了更新自己重開兩次。**請等它重開完、跑完再登入**；中途登入
+  也沒關係，但更新那次重開會把你登出。
+- 第一次看到的桌面可能是英文的：登入時 RunOnce 會把顯示語言設
+  成繁中，**登出再登入一次（或重開）就是繁中桌面**。
+- 全部跑完約 30–60 分鐘（看網速與機器速度）。跑完不會再重開。
+
+## 沒放 .msu／沒網路／某階段失敗時
+
+- **沒放 .msu**：更新階段跳過、寫 log 警告，語言、FoD、驅動照
+  跑，不會讓首次開機失敗。之後手動跑 `install-updates.bat`
+  補更新即可。
+- **.msu 的 SHA 對不上**：當作沒放，跳過並寫 log。
+- **沒網路**：語言與 FoD 階段各重試 2 次（每次限時 10／5 分鐘），
+  還是不行就跳過並寫 log；更新（本機 .msu）與驅動匯出不受影響，
+  照常跑。之後手動跑 `set-language-zh-tw.ps1` 與
+  `install-lang-features.bat` 補。
+- **任何一階段失敗**：只寫 log、繼續下一階段，絕不會卡住桌面。
+  失敗的階段以後手動補跑對應的腳本即可（上面三支都還在）。
+
+## Log 在哪
+
+- 主 log：`C:\first-boot-automation\first-boot.log`（跑完會再複一份
+  到 `X:\first-boot-automation\first-boot.log`，X: 是 DATA 槽）。
+- 進度：`C:\first-boot-automation\state.txt`（最後應停在
+  `DONE|0`；卡在哪一階段、重試幾次都看得到）。
+- 登入那步的 log：`%TEMP%\first-boot-logon.log`（登入的使用者
+  自己的 Temp）。
+- 看 log 最後幾行就知道哪個階段跳過／失敗，照上面的手動補跑即可。
+
+## 測試狀況
+
+- `bash -n` 通過（trans.sh）；.ps1／.bat 靜態檢查通過（純 ASCII、
+  CRLF、括號平衡）。
+- 狀態機邏輯以模擬跑過 13 項檢查：正常流程（2 次重開）、沒 .msu
+  （0 次重開）、沒網路（語言／FoD 跳過、更新照跑）、KB1 缺檔、
+  KB2 失敗（各 1 次重開）、某階段連續失敗 3 次跳過、DONE 後重跑
+  直接退出。
+- 沒測到：VM 上沒有真 Windows 首次開機環境，排程工作、RunOnce、
+  Install-Language、DISM、重開接續都沒在真機跑過。**完整實測是
+  下次重灌。**

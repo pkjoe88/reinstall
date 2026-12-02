@@ -225,7 +225,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (b) `trans.sh` 的 `add_driver_intel_nic()` 加 GitHub 備援：瀏覽器下載失敗時改抓 `releases/download/nic-driver-latest/intel-nic-driver.zip`（GitHub 不擋 curl，走一般下載）；解壓後沒有 .inf 時也再試一次 GitHub；GitHub 也抓不到就沿用原流程（解壓找不到 .inf 照原樣報錯，不新增失敗模式）。備份包是匯出的驅動資料夾（平鋪版式、沒有 Intel 安裝包的 Win<arch>/<NDIS> 目錄結構），所以加了一段 flat-layout 搜尋：只有 Intel 版式完全沒注入時才跑，用同樣的 VEN/DEV 相容 ID 在 $drv/intel 下不限制路徑找 .inf 注入；已注入的由 cp_drivers 去重。
 - 還缺什麼：這次沒有任何驅動包可上傳——舊 Windows 已經被蓋掉（192.168.8.32 正在重灌），`nic-driver-latest` 指標 Release 與第一包驅動要等安裝完成、從新系統跑一次備份腳本後才有。在那之前 trans.sh 的 GitHub 備援抓不到檔案會直接跳過、走原流程（等同沒有備援），不影響現有安裝。
 - 驗證：`bash -n` 通過（trans.sh）；.ps1 只做了靜態檢查（純 ASCII、CRLF、括號平衡、每步都有檢查與報錯），VM 上沒有 PowerShell，沒真的跑過；第一次實測是裝完後從新系統跑備份腳本。trans.sh 的 GitHub 備援第一次實測要等下次 Intel 下載失敗時（或手動測）。
-- 編號注意：另有一份未推出的 fix #7 草稿（GRUB 內嵌 early config）也佔了 §10；它若日後要推，須改編為 §12，不能覆蓋本節或 §11。
+- 編號注意：另有一份未推出的 fix #7 草稿（GRUB 內嵌 early config）也佔了 §10；它若日後要推，須改編為 §13，不能覆蓋本節、§11 或 §12。
 
 ### 11. DATA 資料槽：重灌時保留，OS 大小用戶自定（2026-12-02，`trans.sh`、`reinstall.sh`；文件 `docs/data-partition.md`）
 
@@ -236,7 +236,19 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 限制：DATA 之前要留得下 OS＋installer（約 6GB），否則中止（手動建 DATA 時，OS 要比舊 C: 小至少一個 installer 才放得下；放不下就刪掉 DATA 讓腳本重建）。裝完首次開機會把 installer 刪掉、C: 自動 extend 吃到 DATA 起點，所以最終 C: 會比指定的 OS 大約一個 installer（約 5.4GB）。`restore_windows_part_devs`（fix #4 斷點續裝）已改按 label／起始位置找分區，不再寫死 1／2／3／4 號（DATA 手動建在 4 號時 installer 是 5 號，parted 實測確認）。
 - 驅動來源順序改成 DATA 優先：`add_driver_intel_nic()` 先掛 REINSTALL-DATA 找 `intel-nic-driver.zip`（本機，不用網路），沒有才走 GitHub 備援（§10），GitHub 也沒有才走 Intel 原流程。備份腳本（`tools/backup-nic-driver.ps1`）也改成有 DATA 就存 DATA，沒 DATA 才上傳 GitHub——GitHub 變成 DATA 還沒建好之前的橋接，不是主流程。
 - 驗證：`bash -n` 通過（trans.sh、reinstall.sh）；parted 實測 rm 後重建的分區號（DATA=5 時 installer 回 4 號，DATA=4 時 installer 變 5 號）與 awk 位置解析；create_part 邏輯以 stub 測試跑過保留／新建兩路徑（見 `docs/data-partition.md`）。完整安裝實測要等下次重灌。
-- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §12，不能覆蓋 §10 或本節。
+- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §13，不能覆蓋 §10、本節或 §12。
+
+### 12. 首次開機自動化：語言、FoD、更新、驅動匯出全自動（2026-12-02，`trans.sh`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：之前每次重灌完都要手動跑語言、FoD、更新、驅動備份四件事。現在下次重灌後首次開機全部自動跑完，約 30–60 分鐘，中間自己重開兩次，跑完就停。
+- 改了什麼：
+  (a) 新增 `tools/first-boot-setup.ps1`（狀態機，SYSTEM 身分）：LANG 裝語言包（`Install-Language zh-TW`，重試 2 次、每次限時 10 分鐘）→ FOD 裝 6 個語言功能（線上 DISM，各重試 2 次、限時 5 分鐘）→ UPD1 裝 KB5043080（DATA 槽預放的 .msu，先驗 SHA-256）→ 重開 → UPD2 裝 KB5132061 → 重開 → DRIVER 跑 `tools/backup-nic-driver.ps1` 匯出網卡驅動存 DATA 槽 → DONE 刪排程工作。進度寫在 `C:\first-boot-automation\state.txt`，重開後由排程工作 `FirstBootAutomation`（SYSTEM，開機觸發）接著跑；每階段最多試 3 次，超過就跳過；最多重開 2 次；任何一階段失敗只寫 log、不擋桌面。
+  (b) 新增 `tools/first-boot-logon.ps1`（首次登入時 RunOnce 跑，登入的使用者身分）：設顯示語言與地區；語言包還沒裝好時自己重掛 RunOnce、下次登入再試（最多 5 次）。驗證用 `(Get-WinUserLanguageList)[0].LanguageTag`，同時接受 `zh-TW` 與 `zh-Hant-TW`（2026-12-02 手動跑語言腳本時踩過的兩個坑）。
+  (c) 新增 `windows-first-boot.bat`（進入點，跑在 `windows-custom-setup.bat` 之後），`trans.sh` 的 `modify_windows()` 第 9 步從 fork 下載四個檔（兩個新 .ps1、`backup-nic-driver.ps1`、launcher bat，grace=true，下載失敗不中斷安裝）並把 launcher 加進首次開機 bat 清單。
+  (d) .msu 不下載、改讀 DATA 槽預放的檔（`X:\updates\`，KB5043080 與 KB5132061，先驗 SHA-256）；沒放或 SHA 對不上就跳過更新階段、寫 log，不讓首次開機失敗。沒網路時語言／FoD 限時重試後跳過，更新與驅動照跑。
+- 下次重灌前準備：建好 DATA 槽、放兩個 .msu（路徑與 SHA 見 `docs/first-boot-automation.md`）、跑一次驅動備份、跑 `reinstall.bat`（`--os-size-gb` 照舊）。
+- 驗證：`bash -n` 通過（trans.sh）；.ps1／.bat 靜態檢查通過（純 ASCII、CRLF、括號平衡）；狀態機邏輯以模擬跑過 13 項檢查（正常流程 2 次重開、沒 .msu 0 次重開、沒網路跳過語言／FoD、KB1 缺檔、KB2 失敗、階段連續失敗 3 次跳過、DONE 後重跑直接退出）。排程工作、RunOnce、Install-Language、DISM、重開接續都沒在真 Windows 跑過，完整實測是下次重灌。
+- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §13，不能覆蓋 §10、§11 或本節。
 
 ## 使用方式
 

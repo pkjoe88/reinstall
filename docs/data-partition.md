@@ -59,6 +59,14 @@ cmdline（`extra_os_size_gb`）傳進安裝環境；安裝環境收不到值時
 DATA 還沒建好之前的橋接——下次重灌 DATA 還沒建好，驅動仍要靠
 GitHub；DATA 建好之後，GitHub 就用不到了。
 
+## DATA 槽也放更新檔與首次開機 log
+
+- 更新檔：首次開機自動化（見 `docs/first-boot-automation.md`）要的兩個
+  .msu 放在 DATA 槽的 `updates\`：KB5043080 與 KB5132061，裝之前驗
+  SHA-256。放一次就好，重灌不會清掉。
+- 首次開機 log：跑完會複一份到 `X:\first-boot-automation\first-boot.log`。
+- 驅動備份也放 DATA 槽根目錄（`X:\intel-nic-driver.zip`）。
+
 ## 這次裝完的機器（192.168.8.32）
 
 這次重灌時還沒有 DATA 槽（功能是裝完才推的），下次重灌才會建。

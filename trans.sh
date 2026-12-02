@@ -3981,6 +3981,21 @@ EOF
         warn "custom setup script not found, skip"
     fi
 
+    # 9. 首次開機自動化（fork 專屬）
+    #    first-boot-setup.ps1：語言／FoD／更新／驅動匯出（狀態機＋重開接續），
+    #    由 windows-first-boot.bat 在 SetupComplete／開機群組原則執行。
+    #    first-boot-logon.ps1：首次登入時設定使用者顯示語言（RunOnce）。
+    #    backup-nic-driver.ps1：驅動匯出，首次開機最後一步呼叫。
+    #    下載失敗不中斷安裝（grace=true），沒檔案就跳過。
+    if download "$confhome/tools/first-boot-setup.ps1" "$os_dir/first-boot-setup.ps1" true true &&
+        download "$confhome/tools/first-boot-logon.ps1" "$os_dir/first-boot-logon.ps1" true true &&
+        download "$confhome/tools/backup-nic-driver.ps1" "$os_dir/backup-nic-driver.ps1" true true &&
+        download "$confhome/windows-first-boot.bat" "$os_dir/windows-first-boot.bat" true true; then
+        bats="$bats windows-first-boot.bat"
+    else
+        warn "first-boot automation scripts not found, skip"
+    fi
+
     if $use_gpo; then
         # 使用组策略
         scripts_ini=$(get_path_in_correct_case $os_dir/Windows/System32/GroupPolicy/Machine/Scripts/scripts.ini)

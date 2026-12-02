@@ -1,0 +1,379 @@
+# first-boot-setup.ps1
+# First-boot automation orchestrator (pkjoe88/reinstall fork).
+# Runs as SYSTEM from SetupComplete.cmd (via windows-first-boot.bat) and
+# resumes across reboots through a scheduled task (FirstBootAutomation).
+#
+# Stages, in order:
+#   LANG    Install-Language zh-TW from Windows Update, then set the
+#           system locale. The per-user display language is set by
+#           first-boot-logon.ps1 at first logon (RunOnce).
+#   FOD     Install the 6 zh-TW language capabilities (online DISM).
+#   UPD1    Install KB5043080 from the REINSTALL-DATA partition
+#           (X:\updates\...), then reboot.
+#   UPD2    Install KB5132061 from the REINSTALL-DATA partition,
+#           then reboot.
+#   DRIVER  Run backup-nic-driver.ps1: export the NIC driver in use
+#           and save it to the REINSTALL-DATA partition.
+#   DONE    Remove the scheduled task; copy the log to DATA if present.
+#
+# Any stage may be skipped (missing files, no network). Failures are
+# logged and never block the desktop. At most 2 reboots (one per
+# update). A state file records progress so a reboot resumes at the
+# next stage. Each stage is attempted at most 3 times.
+#
+# Log: C:\first-boot-automation\first-boot.log
+# State: C:\first-boot-automation\state.txt ("STAGE|ATTEMPTS")
+# .msu files (pre-placed by the user before reinstall):
+#   X:\updates\windows11.0-kb5043080-x64_*.msu
+#   X:\updates\windows11.0-kb5132061-x64_*.msu
+#   (X: = REINSTALL-DATA partition; SHA-256 is verified before install)
+#
+# This script is pure ASCII with CRLF endings.
+
+$StateDir = "$env:SystemDrive\first-boot-automation"
+$StateFile = Join-Path $StateDir "state.txt"
+$LogFile = Join-Path $StateDir "first-boot.log"
+$TaskName = "FirstBootAutomation"
+$ScriptPath = "$env:SystemDrive\first-boot-setup.ps1"
+$LogonScriptPath = "$env:SystemDrive\first-boot-logon.ps1"
+$BackupScriptPath = "$env:SystemDrive\backup-nic-driver.ps1"
+$DataLabel = "REINSTALL-DATA"
+$UpdatesDirName = "updates"
+$KB1Pattern = "windows11.0-kb5043080-x64_*.msu"
+$KB1Sha256 = "819632610A101AF11C72907FB13FF05B5FB4222C0E263EE9A03BCC1D1D5F26A4"
+$KB2Pattern = "windows11.0-kb5132061-x64_*.msu"
+$KB2Sha256 = "8966A4EA203519C0E082DC1193580B723EC86E21BD72009AC9781E8014AE798B"
+$Stages = @("LANG", "FOD", "UPD1", "UPD2", "DRIVER", "DONE")
+$MaxAttempts = 3
+
+$Capabilities = @(
+    "Language.Basic~~~zh-TW~0.0.1.0",
+    "Language.Fonts.Hant~~~und-Hant~0.0.1.0",
+    "Language.OCR~~~zh-TW~0.0.1.0",
+    "Language.Handwriting~~~zh-TW~0.0.1.0",
+    "Language.TextToSpeech~~~zh-TW~0.0.1.0",
+    "Language.Speech~~~zh-TW~0.0.1.0"
+)
+
+function Write-Log {
+    param([string]$Message)
+    $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
+    Write-Host $line
+    try { Add-Content -Path $LogFile -Value $line -Encoding ascii -ErrorAction Stop } catch { }
+}
+
+function Get-State {
+    if (-not (Test-Path $StateFile)) { return @{ Stage = "LANG"; Attempts = 0 } }
+    $raw = Get-Content $StateFile -TotalCount 1 -ErrorAction SilentlyContinue
+    if ([string]::IsNullOrWhiteSpace($raw)) { return @{ Stage = "LANG"; Attempts = 0 } }
+    $parts = $raw.Split("|")
+    $stage = $parts[0].Trim()
+    if ($Stages -notcontains $stage) { return @{ Stage = "LANG"; Attempts = 0 } }
+    $attempts = 0
+    if ($parts.Count -ge 2) { [int]::TryParse($parts[1].Trim(), [ref]$attempts) | Out-Null }
+    return @{ Stage = $stage; Attempts = $attempts }
+}
+
+function Set-State {
+    param([string]$Stage, [int]$Attempts)
+    Set-Content -Path $StateFile -Value ("{0}|{1}" -f $Stage, $Attempts) -Encoding ascii -Force
+}
+
+function Test-Network {
+    try {
+        if (Test-Connection -ComputerName 8.8.8.8 -Count 2 -Quiet -ErrorAction Stop) { return $true }
+    } catch { }
+    try {
+        $null = [System.Net.Dns]::GetHostEntry("www.microsoft.com")
+        return $true
+    } catch { }
+    return $false
+}
+
+function Get-DataDrive {
+    $v = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+    if ($null -eq $v) { return $null }
+    return $v.DriveLetter
+}
+
+function Invoke-JobTimed {
+    param([scriptblock]$Script, [object[]]$ArgumentList, [int]$TimeoutSec, [string]$Name)
+    Write-Log ("  [job] {0} (timeout {1}s)" -f $Name, $TimeoutSec)
+    try {
+        $job = Start-Job -ScriptBlock $Script -ArgumentList $ArgumentList
+    } catch {
+        Write-Log ("  [job] {0} could not start: {1}" -f $Name, $_.Exception.Message)
+        return [PSCustomObject]@{ TimedOut = $false; ExitCode = $null; Output = $_.Exception.Message; Success = $false }
+    }
+    $done = Wait-Job -Job $job -Timeout $TimeoutSec
+    if ($null -eq $done) {
+        Write-Log ("  [job] {0} timed out after {1}s; stopping job." -f $Name, $TimeoutSec)
+        Stop-Job -Job $job | Out-Null
+        Remove-Job -Job $job -Force | Out-Null
+        return [PSCustomObject]@{ TimedOut = $true; ExitCode = $null; Output = ""; Success = $false }
+    }
+    if ($job.State -eq "Failed") {
+        $reason = ""
+        if ($null -ne $job.JobStateInfo.Reason) { $reason = $job.JobStateInfo.Reason.Message }
+        Write-Log ("  [job] {0} failed: {1}" -f $Name, $reason)
+        Remove-Job -Job $job -Force | Out-Null
+        return [PSCustomObject]@{ TimedOut = $false; ExitCode = $null; Output = $reason; Success = $false }
+    }
+    $out = Receive-Job -Job $job
+    Remove-Job -Job $job -Force | Out-Null
+    if ($null -eq $out) {
+        return [PSCustomObject]@{ TimedOut = $false; ExitCode = $null; Output = "job returned no result"; Success = $false }
+    }
+    if ($out -is [array]) { $out = $out[-1] }
+    return $out
+}
+
+function Initialize-FirstBoot {
+    $exists = $false
+    try { $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop; $exists = $true } catch { $exists = $false }
+    if (-not $exists) {
+        $action = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $ScriptPath"
+        $r = & schtasks.exe /create /tn $TaskName /tr $action /sc onstart /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) { Write-Log ("Registered scheduled task '{0}' (SYSTEM, at startup) for reboot resume." -f $TaskName) }
+        else { Write-Log ("WARNING: could not register scheduled task '{0}': {1}" -f $TaskName, $r) }
+    } else {
+        Write-Log ("Scheduled task '{0}' already exists." -f $TaskName)
+    }
+    $runOnceCmd = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $LogonScriptPath"
+    & reg.exe add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce" /v FirstBootLogon /t REG_SZ /d $runOnceCmd /f | Out-Null
+    if ($LASTEXITCODE -eq 0) { Write-Log "Registered RunOnce entry for the first-logon language script." }
+    else { Write-Log "WARNING: could not register the RunOnce entry." }
+}
+
+function Invoke-LangStage {
+    Write-Log "[LANG] Installing Traditional Chinese language pack (zh-TW)..."
+    if (-not (Test-Network)) {
+        Write-Log "[LANG] SKIP: no network (cannot reach 8.8.8.8 or resolve www.microsoft.com). Run set-language-zh-tw.ps1 manually later."
+        return
+    }
+    $installed = $false
+    for ($i = 1; $i -le 2; $i++) {
+        $r = Invoke-JobTimed -Script {
+            try {
+                $o = Install-Language -Language zh-TW | Out-String
+                [PSCustomObject]@{ TimedOut = $false; ExitCode = 0; Output = $o; Success = $true }
+            } catch {
+                [PSCustomObject]@{ TimedOut = $false; ExitCode = 1; Output = $_.Exception.Message; Success = $false }
+            }
+        } -ArgumentList @() -TimeoutSec 600 -Name ("Install-Language attempt {0}" -f $i)
+        if ($r.Success) { $installed = $true; break }
+        Write-Log ("[LANG] Install-Language attempt {0} failed: {1}" -f $i, $r.Output)
+        if ($i -lt 2) { Start-Sleep -Seconds 60 }
+    }
+    if (-not $installed) {
+        Write-Log "[LANG] SKIP: Install-Language failed after retries. Run set-language-zh-tw.ps1 manually later."
+        return
+    }
+    Write-Log "[LANG] Language pack installed. Setting system locale to zh-TW..."
+    try {
+        Set-WinSystemLocale -SystemLocale zh-TW
+        Write-Log "[LANG] System locale set to zh-TW."
+    } catch {
+        Write-Log ("[LANG] WARNING: Set-WinSystemLocale failed: {0}" -f $_.Exception.Message)
+    }
+    $intl = & dism.exe /online /get-intl 2>&1 | Out-String
+    if ($intl -match "zh-TW") { Write-Log "[LANG] Verified: zh-TW is in the installed language list." }
+    else { Write-Log "[LANG] WARNING: zh-TW not found in 'dism /online /get-intl' output." }
+    Write-Log "[LANG] Done. The per-user display language is set by first-boot-logon.ps1 at first logon."
+}
+
+function Invoke-FodStage {
+    Write-Log "[FOD] Installing 6 zh-TW language capabilities (online DISM)..."
+    if (-not (Test-Network)) {
+        Write-Log "[FOD] SKIP: no network. Run install-lang-features.bat manually later."
+        return
+    }
+    $failed = @()
+    foreach ($cap in $Capabilities) {
+        $ok = $false
+        for ($i = 1; $i -le 2; $i++) {
+            $r = Invoke-JobTimed -Script {
+                param([string]$Cap)
+                $o = dism /online /add-capability /capabilityname:$Cap 2>&1 | Out-String
+                $code = $LASTEXITCODE
+                [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
+            } -ArgumentList @($cap) -TimeoutSec 300 -Name ("Add-Capability {0} attempt {1}" -f $cap, $i)
+            if ($r.Success) { $ok = $true; break }
+            Write-Log ("[FOD] {0} attempt {1} failed (exit {2})." -f $cap, $i, $r.ExitCode)
+            if ($i -lt 2) { Start-Sleep -Seconds 30 }
+        }
+        if (-not $ok) {
+            $state = & dism.exe /online /get-capability /capabilityname:$cap 2>&1 | Out-String
+            if ($state -match "State\s*:\s*Installed") {
+                Write-Log ("[FOD] {0} is already installed." -f $cap)
+                $ok = $true
+            }
+        }
+        if ($ok) { Write-Log ("[FOD] OK: {0}" -f $cap) }
+        else { Write-Log ("[FOD] FAILED: {0} (will not block the rest)." -f $cap); $failed += $cap }
+    }
+    if ($failed.Count -eq 0) { Write-Log "[FOD] Done: all 6 capabilities installed." }
+    else { Write-Log ("[FOD] Done with failures ({0}): {1}" -f $failed.Count, ($failed -join ", ")) }
+}
+
+function Get-VerifiedMsu {
+    param([string]$DriveLetter, [string]$Pattern, [string]$Sha256)
+    $dir = ("{0}:\{1}" -f $DriveLetter, $UpdatesDirName)
+    $files = @(Get-ChildItem -Path $dir -Filter $Pattern -File -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { return $null }
+    $f = $files | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    Write-Log ("  Found {0} ({1} bytes)." -f $f.FullName, $f.Length)
+    $hash = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash
+    if ($hash -ne $Sha256) {
+        Write-Log ("  WARNING: SHA-256 mismatch for {0}. Expected {1}, got {2}. Skipping this update." -f $f.Name, $Sha256, $hash)
+        return $null
+    }
+    Write-Log "  SHA-256 verified."
+    return $f.FullName
+}
+
+function Invoke-UpdateStage {
+    param([string]$Stage, [string]$Pattern, [string]$Sha256, [string]$KbName)
+    Write-Log ("[{0}] Installing {1} from REINSTALL-DATA..." -f $Stage, $KbName)
+    $drive = Get-DataDrive
+    if ($null -eq $drive) {
+        Write-Log ("[{0}] SKIP: no REINSTALL-DATA partition. Put the .msu files in X:\updates\ before reinstall." -f $Stage)
+        return "NEXT"
+    }
+    $msu = Get-VerifiedMsu -DriveLetter $drive -Pattern $Pattern -Sha256 $Sha256
+    if ($null -eq $msu) {
+        Write-Log ("[{0}] SKIP: {1} not found (or SHA mismatch) in {2}:\updates\. Update skipped." -f $Stage, $KbName, $drive)
+        return "NEXT"
+    }
+    Write-Log ("[{0}] Installing {1} (this can take several minutes)..." -f $Stage, $KbName)
+    $r = Invoke-JobTimed -Script {
+        param([string]$Msu)
+        $o = dism /online /add-package /packagepath:"$Msu" /norestart 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
+    } -ArgumentList @($msu) -TimeoutSec 1800 -Name ("DISM Add-Package {0}" -f $KbName)
+    if ($r.TimedOut) {
+        Write-Log ("[{0}] TIMEOUT installing {1}; rebooting anyway (it may still have installed)." -f $Stage, $KbName)
+        Write-Log ("[{0}] Rebooting to apply the update..." -f $Stage)
+        return "REBOOT"
+    } elseif ($r.Success) {
+        Write-Log ("[{0}] {1} installed." -f $Stage, $KbName)
+        Write-Log ("[{0}] Rebooting to apply the update..." -f $Stage)
+        return "REBOOT"
+    } else {
+        Write-Log ("[{0}] WARNING: DISM returned exit code {1} for {2}. No reboot for this stage; continuing (KB5043080 errors are often 'already installed')." -f $Stage, $r.ExitCode, $KbName)
+        return "NEXT"
+    }
+}
+
+function Invoke-DriverStage {
+    Write-Log "[DRIVER] Exporting the NIC driver in use to REINSTALL-DATA..."
+    if (-not (Test-Path $BackupScriptPath)) {
+        Write-Log ("[DRIVER] SKIP: {0} not found on this machine." -f $BackupScriptPath)
+        return
+    }
+    $p = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", $BackupScriptPath) -NoNewWindow -PassThru
+    if (-not $p.WaitForExit(600000)) {
+        Write-Log "[DRIVER] TIMEOUT after 10 minutes; stopping."
+        try { $p.Kill() } catch { }
+        $p.WaitForExit() | Out-Null
+        return
+    }
+    Write-Log ("[DRIVER] backup-nic-driver.ps1 exited with code {0}." -f $p.ExitCode)
+    $drive = Get-DataDrive
+    if ($null -ne $drive) {
+        $zip = ("{0}:\intel-nic-driver.zip" -f $drive)
+        if (Test-Path $zip) {
+            $size = (Get-Item $zip).Length
+            Write-Log ("[DRIVER] Driver backup is on the DATA partition: {0} ({1} bytes)." -f $zip, $size)
+        } else {
+            Write-Log "[DRIVER] WARNING: no intel-nic-driver.zip on the DATA partition after the backup run."
+        }
+    } else {
+        Write-Log "[DRIVER] No REINSTALL-DATA partition; the backup script falls back to GitHub upload (needs gh login)."
+    }
+}
+
+function Invoke-DoneStage {
+    Write-Log "[DONE] First-boot automation finished."
+    try {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop
+        Write-Log ("Removed scheduled task '{0}'." -f $TaskName)
+    } catch {
+        & schtasks.exe /delete /tn $TaskName /f 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Log ("Removed scheduled task '{0}' (via schtasks)." -f $TaskName) }
+        else { Write-Log ("WARNING: could not remove scheduled task '{0}'." -f $TaskName) }
+    }
+    $drive = Get-DataDrive
+    if ($null -ne $drive) {
+        $destDir = ("{0}:\first-boot-automation" -f $drive)
+        try {
+            if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
+            Copy-Item $LogFile (Join-Path $destDir "first-boot.log") -Force
+            Write-Log ("Copied the log to {0}." -f $destDir)
+        } catch {
+            Write-Log ("WARNING: could not copy the log to DATA: {0}" -f $_.Exception.Message)
+        }
+    }
+    Write-Log "All first-boot stages are done. This script will not run again."
+}
+
+# --- main ---
+if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Force -Path $StateDir | Out-Null }
+
+$mutex = $null
+$mutexAcquired = $false
+try {
+    $mutex = New-Object System.Threading.Mutex($false, "Global\FirstBootAutomation")
+    try {
+        $mutexAcquired = $mutex.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+        $mutexAcquired = $true
+    } catch {
+        $mutexAcquired = $false
+    }
+    if (-not $mutexAcquired) {
+        Write-Host "Another first-boot-setup instance is running; exiting."
+        exit 0
+    }
+    Write-Log "first-boot-setup.ps1 started."
+    Initialize-FirstBoot
+    $state = Get-State
+    Write-Log ("Current state: {0} (attempt {1})." -f $state.Stage, $state.Attempts)
+    while ($true) {
+        $stage = $state.Stage
+        if ($stage -eq "DONE") {
+            Invoke-DoneStage
+            break
+        }
+        if ($state.Attempts -ge $MaxAttempts) {
+            Write-Log ("Stage {0} was attempted {1} times; skipping it." -f $stage, $state.Attempts)
+            $nextIndex = $Stages.IndexOf($stage) + 1
+            $state = @{ Stage = $Stages[$nextIndex]; Attempts = 0 }
+            Set-State -Stage $state.Stage -Attempts 0
+            continue
+        }
+        Set-State -Stage $stage -Attempts ($state.Attempts + 1)
+        $result = "NEXT"
+        if ($stage -eq "LANG") { Invoke-LangStage }
+        elseif ($stage -eq "FOD") { Invoke-FodStage }
+        elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -Pattern $KB1Pattern -Sha256 $KB1Sha256 -KbName "KB5043080" }
+        elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -Pattern $KB2Pattern -Sha256 $KB2Sha256 -KbName "KB5132061" }
+        elseif ($stage -eq "DRIVER") { Invoke-DriverStage }
+        $nextIndex = $Stages.IndexOf($stage) + 1
+        $nextStage = $Stages[$nextIndex]
+        if ($result -eq "REBOOT") {
+            Set-State -Stage $nextStage -Attempts 0
+            Write-Log ("Rebooting in 60 seconds to continue with {0}..." -f $nextStage)
+            & shutdown.exe /r /t 60 /c "First-boot automation: continuing after reboot."
+            exit 0
+        }
+        $state = @{ Stage = $nextStage; Attempts = 0 }
+        Set-State -Stage $nextStage -Attempts 0
+    }
+} finally {
+    if ($mutexAcquired -and ($null -ne $mutex)) {
+        try { $mutex.ReleaseMutex() } catch { }
+        $mutex.Dispose()
+    }
+}
