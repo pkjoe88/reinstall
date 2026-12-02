@@ -3246,7 +3246,7 @@ create_part() {
             data_num=$(part_num_of_dev "$data_dev")
             data_start_mib=$(parted /dev/$xda unit MiB print 2>/dev/null | awk -v n="$data_num" '$1==n {gsub(/MiB/, "", $2); sub(/\..*/, "", $2); print $2}')
             [ -n "$data_start_mib" ] || error_and_exit "Cannot read REINSTALL-DATA partition start, refusing to touch the disk."
-            max_start_mib=$(parted /dev/$xda unit MiB print 2>/dev/null | awk 'BEGIN {m=0} $1 ~ /^[0-9]+$/ {gsub(/MiB/, "", $2); sub(/\..*/, "", $2); if ($2 > m) m=$2} END {print m}')
+            max_start_mib=$(parted /dev/$xda unit MiB print 2>/dev/null | awk 'BEGIN {m=0} $1 ~ /^[0-9]+$/ {gsub(/MiB/, "", $2); sub(/\..*/, "", $2); if ($2+0 > m) m=$2+0} END {print m}')
             [ "$data_start_mib" = "$max_start_mib" ] ||
                 error_and_exit "REINSTALL-DATA partition ($data_dev) is not the last partition on the disk, refusing to touch the disk."
             data_present=true
