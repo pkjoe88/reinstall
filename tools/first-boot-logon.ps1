@@ -1,8 +1,10 @@
 # first-boot-logon.ps1
-# Sets the logging-on user's display language to zh-TW, and turns
-# off the 5 Start menu switches (Personalization > Start): recently
-# added apps, suggested files / recent items, tips / shortcuts / new
-# apps recommendations, most used apps, account-related notifications.
+# Sets the logging-on user's display language to zh-TW, turns off
+# the 5 Start menu switches (Personalization > Start), sets the
+# taskbar (Search icon only, Task view off, Widgets off, left
+# aligned) and notification switches (notifications off, Do Not
+# Disturb on, Auto Play notification off), and recreates the
+# missing Windows PowerShell 5.1 Start menu shortcut.
 # Runs once at first logon via the RunOnce entry created by
 # first-boot-setup.ps1. Runs as the logging-on user (not SYSTEM):
 # Set-WinUserLanguageList only affects the current user, so it
@@ -67,6 +69,92 @@ function Set-StartMenuSettings {
     }
 }
 
+# Taskbar and notification switches. These are HKCU values, so this
+# must run as the logging-on user, not SYSTEM, same as the Start menu
+# settings above. Idempotent: safe to run on every logon attempt.
+# A failed value is logged and skipped.
+# Registry sources (each value verified against at least two
+# independent sources; see CHANGES.md section 21):
+# - Search icon only: HKCU\...\CurrentVersion\Search,
+#   SearchboxTaskbarMode: 0=Hidden, 1=Icon only, 2=Search box,
+#   3=Icon and label (ElevenForum, PureInfoTech, geekrewind).
+# - Task view off: HKCU\...\Explorer\Advanced, ShowTaskViewButton:
+#   0=hide, 1=show (NinjaOne, geekrewind, MajorGeeks, askvg).
+# - Widgets off: HKCU\...\Explorer\Advanced, TaskbarDa: 0=hide,
+#   1=show. Hiding the button also removes Widgets notification
+#   badges and announcements from the taskbar (Setup Foundry).
+#   The Widgets board's own "Show announcements" toggle has no
+#   registry backing (NinjaOne), so it is not set here.
+# - Taskbar left: HKCU\...\Explorer\Advanced, TaskbarAl: 0=Left,
+#   1=Center (PowerShell Gallery, geekrewind, BleepingComputer).
+# - Notifications off: HKCU\...\PushNotifications, ToastEnabled:
+#   0=off, 1=on (ElevenForum, PureInfoTech, Winaero).
+# - Do Not Disturb on: HKCU\...\Notifications\Settings,
+#   NOC_GLOBAL_SETTING_TOASTS_ENABLED: 0 turns toast banners off,
+#   which is the Do Not Disturb effect (banners and sounds
+#   suppressed, notifications still collected in Notification
+#   Center); 1 turns them back on (dellenny, m3datarecovery,
+#   WindowsDeveloperConfig README). Note the value is 0 to turn
+#   Do Not Disturb ON, same as Notifications off above, but a
+#   different key. The legacy QuietHours key is not used: it
+#   governs automatic rules, not the main toggle.
+# - Auto Play notification off: HKCU\...\Notifications\Settings\
+#   Windows.SystemToast.AutoPlay, Enabled: 0=off (My Digital Life
+#   forums lists the per-sender sub-keys; thewindowsclub confirms
+#   the per-app Enabled DWORD mechanism). The sub-key is created
+#   if it does not exist yet.
+function Set-TaskbarAndNotificationSettings {
+    $values = @(
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Search", "SearchboxTaskbarMode", 1, "Taskbar Search: icon only"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "ShowTaskViewButton", 0, "Taskbar Task view: off"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarDa", 0, "Taskbar Widgets: off (also removes Widgets notification badges)"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "TaskbarAl", 0, "Taskbar alignment: left"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", 0, "Notifications: off"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings", "NOC_GLOBAL_SETTING_TOASTS_ENABLED", 0, "Do Not Disturb: on (toast banners off)"),
+        @("HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Windows.SystemToast.AutoPlay", "Enabled", 0, "Auto Play notification: off")
+    )
+    foreach ($v in $values) {
+        try {
+            if (-not (Test-Path $v[0])) { New-Item -Path $v[0] -Force | Out-Null }
+            Set-ItemProperty -Path $v[0] -Name $v[1] -Value $v[2] -Type DWord -Force -ErrorAction Stop
+            Write-Log ("Taskbar/notification: {0} set." -f $v[3])
+        } catch {
+            Write-Log ("WARNING: could not set '{0}': {1}" -f $v[3], $_.Exception.Message)
+        }
+    }
+}
+
+# Windows PowerShell 5.1 Start menu shortcut. The root account's
+# Start menu is missing "Windows PowerShell 5.1.lnk" (clicking it
+# errors "Windows cannot find ...\Windows PowerShell 5.1.lnk"),
+# even though powershell.exe itself runs fine from Win+R. Recreate
+# the shortcut with WScript.Shell (do not copy one from elsewhere;
+# it may not exist there). The path uses $env:APPDATA, which is the
+# logging-on user's profile (root), so no username is hard-coded.
+# Idempotent: skips if the shortcut already exists. A failure is
+# logged and skipped. WorkingDirectory is the user profile, same
+# as the stock shortcut (it opens in the home directory).
+function Repair-PowerShellShortcut {
+    try {
+        $folder = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Windows PowerShell"
+        $lnk = Join-Path $folder "Windows PowerShell 5.1.lnk"
+        if (Test-Path $lnk) {
+            Write-Log "PowerShell shortcut already exists; nothing to do."
+            return
+        }
+        if (-not (Test-Path $folder)) { New-Item -Path $folder -ItemType Directory -Force | Out-Null }
+        $target = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        $shell = New-Object -ComObject WScript.Shell
+        $sc = $shell.CreateShortcut($lnk)
+        $sc.TargetPath = $target
+        $sc.WorkingDirectory = $env:USERPROFILE
+        $sc.Save()
+        Write-Log "PowerShell shortcut created."
+    } catch {
+        Write-Log ("WARNING: could not create PowerShell shortcut: {0}" -f $_.Exception.Message)
+    }
+}
+
 try {
     Write-Log "first-boot-logon.ps1 started."
     $count = 0
@@ -77,6 +165,8 @@ try {
     $count++
     Set-Content -Path $CountFile -Value $count -Encoding ascii -Force
     Set-StartMenuSettings
+    Set-TaskbarAndNotificationSettings
+    Repair-PowerShellShortcut
     if ($count -gt $MaxAttempts) {
         Write-Log ("Giving up after {0} attempts. The display language was not set; set it in Settings > Time & language > Language." -f $MaxAttempts)
         exit 0

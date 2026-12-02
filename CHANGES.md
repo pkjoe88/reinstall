@@ -324,6 +324,18 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF＋開頭 chcp 65001（本檔既有慣例，中文只在 REM 註解與既有的登錄值字串裡，新增的執行命令全是 ASCII）；netsh 語法已對 Microsoft Learn 文件核對；5 個桌面圖示 GUID 已核對；.ps1 維持純 ASCII＋CRLF，括號平衡，`Set-StartMenuSettings` 有定義且有呼叫，8 個值每一個都有寫入與失敗寫 log 的路徑。VM 上沒有真 Windows，桌面圖示真的出現、防火牆真的關閉、開始功能表 5 項真的全關要等下次真機重灌驗。驗證方法：桌面看 5 個圖示在不在；控制台 → Windows Defender 防火牆 → 自訂設定，兩邊都應顯示「關閉」，或跑 `netsh advfirewall show allprofiles state`；設定 → 個人化 → 開始，5 項都應是關閉。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §20（§18 auto-login、§19 FoD 已推）。
 
+### 21. 工作列＋通知設定＋PowerShell 5.1 捷徑修復（2026-12-02，`tools/first-boot-logon.ps1`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：2026-12-02 乾淨重灌完成後，阿達用截圖指定工作列與通知的狀態，下次重灌要自動做好，不用手動設；另外提醒開始功能表裡 Windows PowerShell 5.1 的捷徑不見了（點了跳錯），也要一起修。
+- 改了什麼：
+  (a) 工作列：`tools/first-boot-logon.ps1` 新增 `Set-TaskbarAndNotificationSettings`，在首次登入時以登入的使用者身分寫 HKCU（跟開始功能表同一個機制）：搜尋僅圖示（`HKCU\...\CurrentVersion\Search` 的 `SearchboxTaskbarMode`=1）、工作檢視關（`HKCU\...\Explorer\Advanced` 的 `ShowTaskViewButton`=0）、Widgets 關（同鍵 `TaskbarDa`=0）、工作列圖示靠左（同鍵 `TaskbarAl`=0）。
+  (b) 通知：同一函數寫：通知總開關關（`HKCU\...\PushNotifications` 的 `ToastEnabled`=0）、請勿打擾開（`HKCU\...\Notifications\Settings` 的 `NOC_GLOBAL_SETTING_TOASTS_ENABLED`=0）、自動播放通知關（`HKCU\...\Notifications\Settings\Windows.SystemToast.AutoPlay` 的 `Enabled`=0，不存在時先建子鍵）。
+  (c) PowerShell 5.1 捷徑：新增 `Repair-PowerShellShortcut`，首次登入時檢查 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Windows PowerShell\Windows PowerShell 5.1.lnk` 在不在，不在就用 WScript.Shell 的 CreateShortcut 建立，目標 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`、工作目錄是使用者家目錄（跟原廠捷徑一樣）；資料夾不存在先建立；已存在就跳過（冪等）。
+- 為什麼放這裡：這 8 項（工作列 4、通知 3、捷徑 1）都是 HKCU／登入的使用者設定，放在 `first-boot-logon.ps1`（RunOnce、登入的使用者身分），在語言檢查之前、開始功能表設定之後就先跑（冪等，語言還沒裝好重掛 RunOnce 時下次登入再跑一次也沒關係）。每個值都有 try/catch，失敗寫 log 警告、跳過繼續，不會卡住。
+- 登錄值查證：每個值都對兩個以上獨立來源核對過。搜尋 `SearchboxTaskbarMode`：0=隱藏、1=僅圖示、2=搜尋方塊、3=圖示加標籤（ElevenForum、PureInfoTech、geekrewind；2 與 3 的順序有一個來源寫反，但「僅圖示=1」全部一致）。工作檢視 `ShowTaskViewButton`：0=隱藏、1=顯示（NinjaOne、geekrewind、MajorGeeks、askvg）。Widgets `TaskbarDa`：0=隱藏、1=顯示（Setup Foundry、askvg、kapilarya、itechguides）；隱藏按鈕後 Widgets 的徽章通知與公告也不會出現在工作列（Setup Foundry）；Widgets 面板裡自己的「在工作列上顯示公告」沒有登錄值可寫（NinjaOne），所以不設——按鈕藏起來就看不到徽章與公告了。對齊 `TaskbarAl`：0=靠左、1=置中（PowerShell Gallery、geekrewind、BleepingComputer）。通知 `ToastEnabled`：0=關、1=開（ElevenForum、PureInfoTech、Winaero）。請勿打擾 `NOC_GLOBAL_SETTING_TOASTS_ENABLED`：0 是把 toast 橫幅關掉、就是請勿打擾的效果（橫幅與音效壓住、通知仍進通知中心），1 是開回來（dellenny、m3datarecovery、WindowsDeveloperConfig README 明寫「Toast notifications off (Do Not Disturb)」就是這個值）。注意：請勿打擾開的值是 0，跟通知關一樣是 0、但鍵不同；舊的 QuietHours 鍵沒用（那是管自動規則的，不是主開關）。自動播放 `Windows.SystemToast.AutoPlay`＋`Enabled`=0（My Digital Life 論壇列出各通知寄件者的子鍵；thewindowsclub 確認每個應用程式的 Enabled DWORD 機制）。
+- 驗證：.ps1 維持純 ASCII＋CRLF（209 行，0 個非 ASCII），括號平衡，三個函數都有定義且有呼叫，7 個工作列／通知值與捷徑建立都有寫入與失敗寫 log 的路徑；邏輯以 Python 模擬驗過（7 值解析、呼叫順序、冪等）。VM 上沒有 PowerShell 與真 Windows，工作列與通知真的變成截圖的樣子、PowerShell 捷徑真的出現要等下次真機重灌驗。驗證方法：設定 → 個人化 → 工作列（搜尋僅圖示、工作檢視關、Widgets 關、靠左）；設定 → 系統 → 通知（通知關、請勿打擾開、自動播放關）；開始功能表點 Windows PowerShell 5.1 能打開。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §21。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
