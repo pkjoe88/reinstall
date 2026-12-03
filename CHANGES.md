@@ -336,6 +336,21 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.ps1 維持純 ASCII＋CRLF（209 行，0 個非 ASCII），括號平衡，三個函數都有定義且有呼叫，7 個工作列／通知值與捷徑建立都有寫入與失敗寫 log 的路徑；邏輯以 Python 模擬驗過（7 值解析、呼叫順序、冪等）。VM 上沒有 PowerShell 與真 Windows，工作列與通知真的變成截圖的樣子、PowerShell 捷徑真的出現要等下次真機重灌驗。驗證方法：設定 → 個人化 → 工作列（搜尋僅圖示、工作檢視關、Widgets 關、靠左）；設定 → 系統 → 通知（通知關、請勿打擾開、自動播放關）；開始功能表點 Windows PowerShell 5.1 能打開。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §21。
 
+### 22. 一鍵備妥＋重灌：執行一個檔案就完成備份、建 DATA、放 .msu 再跑 reinstall.bat（2026-12-02，`tools/prepare-and-reinstall.bat`、`tools/build-data-partition.ps1`、`tools/get-iso-link.ps1`、`tools/download-updates.ps1`；文件 `docs/prepare-and-reinstall.md`）
+
+- 為什麼：2026-12-02 乾淨重灌完成後，阿達說明天要再重做一台乾淨的，狀態是全新的、所有操作重新開始（包括備份與下載）。他希望執行一個檔案就把備份、建 DATA、放 .msu 自動完成，之後自動執行 reinstall.bat，不要再分好幾步手動跑。
+- 改了什麼：
+  (a) 新增 `tools/prepare-and-reinstall.bat`（總指揮，UTF-8 with BOM＋CRLF，執行命令純 ASCII）。以系統管理員身分執行後依序做五步：建 DATA、備份網卡驅動、下載 KB5132061、現生 ISO 連結、跑 reinstall.bat。每一步都顯示進度、寫 log（`prepare-and-reinstall.log`），失敗就停下來報錯、絕不跑 reinstall.bat。跑 reinstall.bat 之前先印出摘要、等 10 秒（按任意鍵立刻開始，Ctrl+C 中止），因為下一步會重開機清盤。
+  (b) 新增 `tools/build-data-partition.ps1`（建 DATA 的輔助腳本）。先找系統碟（C: 所在的磁碟），算出 DATA 起點（EFI／MSR 底座 1041 MiB 或 MBR 1 MiB，加上 OS 大小、加上 installer 估計 5300 MiB）。DATA 已存在且是最後一顆分區、起點夠後面時直接沿用；否則找最後一顆分區（要有磁碟代號）分三種情形：最後一顆分區的起點已在 DATA 起點之後（例如空的 D: 在碟尾）時，不縮它、直接把它改標籤成 REINSTALL-DATA（不動檔案；2026-12-02 就是手動把整顆 D: 改標籤的做法），有資料時停下來請使用者決定；最後一顆分區橫跨 DATA 起點時縮小它（要留得下已用資料加 1 GB 餘裕），再從 DATA 起點建一顆 NTFS 分區到碟尾、label REINSTALL-DATA、配磁碟代號；最後一顆分區已結束在 DATA 起點之前時，直接用後面的未配置空間建 DATA。建好後驗證 label、NTFS、磁碟代號、是最後一顆分區。以下情況明確停下來報錯、絕不硬做：DATA 在別顆磁碟、DATA 不是最後一顆分區、DATA 起點太前面（OS＋installer 放不下）、磁碟太小、最後一顆分區沒有磁碟代號（系統／還原分區）、最後一顆分區在 DATA 區內卻有資料（請先刪掉或手動改標籤）、縮不動（可用空間不夠或有不可移動檔案）。
+  (c) 新增 `tools/get-iso-link.ps1`（現生 ISO 連結的輔助腳本）。呼叫 ntriver API（`https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso`）拿一個新的 tempdelivery 直連，寫進暫存檔給總指揮讀。連結有效約 6 小時、可能綁定這台機器的 IP，所以一定要在目標機上現生、重灌前才生，不能拿舊連結或別台機器的連結（舊連結過期會讓 trans.sh 誤刪已抓好的 ISO，2026-12-02 早上發生過）。連結會先做 HEAD 檢查（大小要像一片 ISO，太小就拒用）；HEAD 被擋時只警告、不擋路，因為安裝環境還會再驗 ISO 大小與 SHA。
+  (d) `tools/download-updates.ps1` 改成只下載 KB5132061（跟本地已驗過的 KB5132061-only 版一致；fork 原本是雙檔版，KB5043080 可選）。KB5043080 已被取代、不用再下載；順手把結尾那句殘留的「Both .msu files」改成正確的「KB5132061 is ready」，並拿掉已無作用的 optional 檔處理。
+- 執行順序（重要）：總指揮是先建 DATA、再備份、再下載 .msu、再現生連結、再跑 reinstall.bat。使用者口頭說的順序是備份、建 DATA、放 .msu，但備份腳本只有在 DATA 已存在時才把 zip 存進 DATA，否則會走 GitHub 上傳（要 gh 登入，新機器上沒有）；所以要先有 DATA，備份才落得進 DATA。這不是照抄口頭順序，而是讓流程在全新機器上真的跑得通的唯一順序，寫在總指揮檔頭與文件裡。
+- OS 大小：總指揮開頭會問（預設 140、最小 40），輸入後一路用到底（建 DATA 的起點計算、傳給 reinstall.bat 的 `--os-size-gb`）。不寫死，因為每台機器的碟大小不同。
+- reinstall.bat 的參數：總指揮跑 `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 IoT Enterprise LTSC 2024" --os-size-gb <GB>`。連結用雙引號包起來傳（網址裡有 `?` 與 `&`）。reinstall.bat 仍會在 stage-1 問 root 帳號密碼（總指揮不代填、不寫死密碼），問完才重開機進安裝環境。
+- 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 `::` 註解、沒有 IF／FOR 區塊內的 echo 裸括號（2026-12-01 v8 的教訓，逐行檢查過）；.ps1 維持純 ASCII＋CRLF、括號平衡；.bat 的流程以靜態檢查驗過（每步的呼叫、參數、失敗停下邏輯）。VM 上沒有真 Windows，diskpart／Resize-Partition 實際切分區、reinstall.bat 實際跑要等下次真機驗。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §22。
+
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

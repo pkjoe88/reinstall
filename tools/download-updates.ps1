@@ -1,5 +1,5 @@
 # download-updates.ps1
-# Download the two cumulative-update .msu files for Windows 11 IoT Enterprise
+# Download the cumulative-update .msu file for Windows 11 IoT Enterprise
 # LTSC 2024 (build 26100) into the REINSTALL-DATA partition, so the
 # first-boot automation can install them offline at the next reinstall.
 #
@@ -10,9 +10,8 @@
 #   powershell -ExecutionPolicy Bypass -File download-updates.ps1
 #
 # Download URLs were taken from the Microsoft Update Catalog download dialog
-# on 2026-12-02 and verified: KB5043080 was fully downloaded and its SHA-256
-# matched the Catalog file; KB5132061 was verified by HTTP range request
-# (total size matched, server supports resume). Both URLs point at
+# on 2026-12-02 and verified: KB5132061 was verified by HTTP range request
+# (total size matched, server supports resume). The URL points at
 # Microsoft's delivery CDN (catalog.sf.dl.delivery.mp.microsoft.com).
 # If Microsoft replaces a file (new revision of the same KB), the URL and
 # SHA below must be updated: search the KB number on
@@ -21,19 +20,15 @@
 # so a stale URL fails loudly instead of installing the wrong file.
 #
 # 2026-12-02 live verification: the KB5132061 .msu from the Catalog installs
-# directly on 26100.1742 without KB5043080 (the checkpoint) installed first.
-# KB5043080 is therefore downloaded first as a belt-and-braces step, NOT a
-# prerequisite: if its download fails the script warns, skips it, and still
-# downloads KB5132061. KB5132061 is the required file.
+# directly on 26100.1742 without KB5043080 (the checkpoint) installed first,
+# so KB5043080 is not downloaded at all. KB5132061 is the only (required) file.
 #
 # Behaviour:
 #   - Finds the DATA partition by its NTFS label (no drive letter is
 #     hard-coded; D: or E: are never assumed to exist).
 #   - Creates DATA:\updates\ if missing.
 #   - A file that is already present with a matching SHA-256 is skipped.
-#   - KB5043080 is optional (Required = $false): a failed download only
-#     warns and the script continues with KB5132061. KB5132061 is
-#     required: a failed download aborts with exit code 1.
+#   - KB5132061 is required: a failed download aborts with exit code 1.
 #   - Downloads use BITS (Start-BitsTransfer), which resumes an
 #     interrupted transfer from its persisted job; if BITS is unavailable
 #     the script falls back to Invoke-WebRequest.
@@ -47,17 +42,10 @@ $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
 
 # Settings: one entry per file. Name is the exact file name the first-boot
-# automation looks for (pattern windows11.0-kb5043080-x64_*.msu /
-# windows11.0-kb5132061-x64_*.msu). Keep Url and Sha256 in sync: if the
+# automation looks for (pattern windows11.0-kb5132061-x64_*.msu). Keep Url
+# and Sha256 in sync: if the
 # Catalog file is replaced, both must be updated together.
 $Files = @(
-    @{
-        Name   = "windows11.0-kb5043080-x64_953449672073f8fb99badb4cc6d5d7849b9c83e8.msu"
-        Url    = "https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/d8b7f92b-bd35-4b4c-96e5-46ce984b31e0/public/windows11.0-kb5043080-x64_953449672073f8fb99badb4cc6d5d7849b9c83e8.msu"
-        Sha256 = "819632610A101AF11C72907FB13FF05B5FB4222C0E263EE9A03BCC1D1D5F26A4"
-        Size   = 533761740
-        Required = $false
-    },
     @{
         Name   = "windows11.0-kb5132061-x64_aedc878e9e078df2ec7e2cfb98dd5b21831cdbcc.msu"
         Url    = "https://catalog.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/5775e69a-9a06-44b1-9b51-4bb89c81f212/public/windows11.0-kb5132061-x64_aedc878e9e078df2ec7e2cfb98dd5b21831cdbcc.msu"
@@ -253,10 +241,9 @@ if (-not (Test-Path $updatesDir)) {
 }
 
 $failedRequired = @()
-$failedOptional = @()
 foreach ($entry in $Files) {
     if (-not (Get-UpdateFile -Entry $entry -UpdatesDir $updatesDir)) {
-        if ($entry.Required) { $failedRequired += $entry.Name } else { $failedOptional += $entry.Name }
+        if ($entry.Required) { $failedRequired += $entry.Name }
     }
 }
 
@@ -266,10 +253,5 @@ if ($failedRequired.Count -gt 0) {
     exit 1
 }
 
-if ($failedOptional.Count -gt 0) {
-    Write-Host ("[DONE with warning] KB5132061 is ready in {0} and SHA-256 verified. KB5043080 could not be downloaded ({1}); the first-boot automation will skip UPD1 and install KB5132061 directly (verified 2026-12-02: KB5132061 installs on 26100.1742 without the checkpoint). Next: run tools/backup-nic-driver.ps1 (driver backup), then reinstall.bat." -f $updatesDir, ($failedOptional -join ", "))
-    exit 0
-}
-
-Write-Host ("[DONE] Both .msu files are in {0} and SHA-256 verified. Next: run tools/backup-nic-driver.ps1 (driver backup), then reinstall.bat." -f $updatesDir)
+Write-Host ("[DONE] KB5132061 is ready in {0} and SHA-256 verified." -f $updatesDir)
 exit 0

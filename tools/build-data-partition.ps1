@@ -1,0 +1,242 @@
+# build-data-partition.ps1
+# Creates (or verifies) the REINSTALL-DATA partition on the system disk,
+# so the reinstall keeps it across installs (trans.sh create_part).
+#
+# Run this on the target machine, in an elevated (Run as administrator)
+# PowerShell window, BEFORE running reinstall.bat:
+#   powershell -ExecutionPolicy Bypass -File tools\build-data-partition.ps1 -OsSizeGb 140
+#
+# What it does:
+#   1. Finds the system disk (the disk that holds the C: volume).
+#   2. Computes where DATA must start: EFI/MSR base + OS size + installer.
+#      GPT base is 1041 MiB (EFI 1-1025, MSR 1025-1041); MBR base is 1 MiB.
+#      Installer size is an estimate (5300 MiB): the IoT LTSC ISO is about
+#      4907 MiB, plus 200 MiB, plus margin. trans.sh measures the real ISO
+#      at install time; this estimate only has to be big enough.
+#   3. If a REINSTALL-DATA partition already exists on the system disk:
+#      verifies it is the last partition on the disk and starts at or
+#      after the required DATA start (so OS + installer fit before it).
+#      If both hold, it is reused and this script exits 0. Otherwise it
+#      exits 1 with a clear message; it never deletes or moves DATA.
+#   4. If no DATA exists: finds the last partition on the system disk
+#      (the one with the highest offset that has a drive letter).
+#      - If that partition already starts at or after the required DATA
+#        start, it sits inside the DATA region: relabel it as
+#        REINSTALL-DATA when it is empty, or stop when it holds data.
+#      - If that partition already ends at or before the required DATA
+#        start, the unallocated space after it is used directly.
+#      - Otherwise it shrinks that partition so it ends at the required
+#        DATA start. The shrink needs enough free space in that partition
+#        (its used space must fit in the shrunken size). Shrinking the
+#        running OS partition (C:) is allowed but limited by unmovable
+#        files; if the shrink cannot free enough space, this script
+#        exits 1 with the numbers, instead of guessing.
+#      - Then it creates a new NTFS partition from the DATA start to the
+#        end of the disk, labels it REINSTALL-DATA, and assigns a drive
+#        letter.
+#   5. Verifies the result (label, NTFS, drive letter, last partition)
+#      and prints the DATA drive letter.
+#
+# Limits (fail-closed, by design):
+#   - DATA must be on the system disk. A REINSTALL-DATA on another disk
+#     is not used (the reinstall only preserves DATA on the main disk).
+#   - DATA must be the last partition on the disk. If a recovery or other
+#     system partition sits after the last data volume, this script stops
+#     instead of deleting it; remove it manually first.
+#   - The disk must be big enough: DATA start + 1 GB minimum for DATA.
+#   - The last partition must have enough free space to shrink. If it
+#     does not, free space first (or delete a data partition manually).
+#   - This script never deletes a partition that holds data, except by
+#     shrinking it. It never touches EFI, MSR, or recovery partitions.
+#
+# Exit codes: 0 = DATA partition is ready (created or already valid);
+# 1 = failed (the message says what to do next).
+# All output is in English. This script is pure ASCII with CRLF endings.
+
+param(
+    [Parameter(Mandatory = $true)]
+    [int]$OsSizeGb,
+    [int]$InstallerMiB = 5300
+)
+
+$ErrorActionPreference = "Stop"
+
+$DataLabel = "REINSTALL-DATA"
+$DataMinMiB = 1024
+
+function Write-Log {
+    param([string]$Message)
+    $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
+    Write-Host $line
+}
+
+function Fail([string]$Message) {
+    throw $Message
+}
+
+function Get-MiB([long]$Bytes) {
+    return [math]::Floor($Bytes / 1MB)
+}
+
+try {
+    Write-Host "[1/6] Checking administrator rights..."
+    $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Fail "Please run this script as administrator (right-click PowerShell -> Run as administrator). Partition changes need admin rights."
+    }
+    Write-Host "      Running as administrator."
+
+    if ($OsSizeGb -lt 40) {
+        Fail ("OS size is too small: {0} GB (minimum 40 GB)." -f $OsSizeGb)
+    }
+
+    Write-Host "[2/6] Finding the system disk..."
+    $sysPart = Get-Partition -DriveLetter C -ErrorAction Stop
+    $disk = Get-Disk -Number $sysPart.DiskNumber -ErrorAction Stop
+    $diskTotalMiB = Get-MiB $disk.Size
+    $isGpt = ($disk.PartitionStyle -eq "GPT")
+    $baseMiB = 1041
+    if (-not $isGpt) { $baseMiB = 1 }
+    $osMiB = $OsSizeGb * 1024
+    $dataStartMiB = $baseMiB + $osMiB + $InstallerMiB
+    Write-Host ("      System disk: number {0}, {1}, {2} MiB total." -f $disk.Number, $disk.PartitionStyle, $diskTotalMiB)
+    Write-Host ("      OS size: {0} GB ({1} MiB). DATA must start at or after {2} MiB." -f $OsSizeGb, $osMiB, $dataStartMiB)
+
+    if (($dataStartMiB + $DataMinMiB) -gt $diskTotalMiB) {
+        Fail ("Disk too small: {0} MiB total, need {1} MiB for EFI/MSR + OS {2} GB + installer + DATA (min 1 GB). Choose a smaller OS size." -f $diskTotalMiB, ($dataStartMiB + $DataMinMiB), $OsSizeGb)
+    }
+
+    Write-Host "[3/6] Checking for an existing REINSTALL-DATA partition..."
+    $dataVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+    if ($null -ne $dataVol) {
+        $dataPart = Get-Partition -DriveLetter $dataVol.DriveLetter -ErrorAction Stop
+        if ($dataPart.DiskNumber -ne $disk.Number) {
+            Fail ("REINSTALL-DATA exists on disk {0}, but the system disk is {1}. This script only uses DATA on the system disk; move it or delete it and re-run." -f $dataPart.DiskNumber, $disk.Number)
+        }
+        $dataStart = Get-MiB $dataPart.Offset
+        $allParts = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne "Reserved" } | Sort-Object Offset)
+        $maxOffset = ($allParts | Measure-Object -Property Offset -Maximum).Maximum
+        if ($dataPart.Offset -ne $maxOffset) {
+            Fail ("REINSTALL-DATA ({0}:) is not the last partition on the disk. The reinstall refuses a disk where DATA is not last. Delete it or move it to the end first." -f $dataVol.DriveLetter)
+        }
+        if ($dataStart -lt $dataStartMiB) {
+            Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, but OS {2} GB + installer needs it to start at or after {3} MiB. Choose a smaller OS size, or delete DATA and let this script rebuild it." -f $dataVol.DriveLetter, $dataStart, $OsSizeGb, $dataStartMiB)
+        }
+        Write-Host ""
+        Write-Host "DONE. REINSTALL-DATA already exists and is valid:"
+        Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2}." -f $dataVol.DriveLetter, $dataStart, $disk.Number)
+        exit 0
+    }
+    Write-Host "      No REINSTALL-DATA partition found."
+
+    Write-Host "[4/6] Finding the last partition on the system disk..."
+    $parts = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne "Reserved" } | Sort-Object Offset)
+    if ($parts.Count -eq 0) {
+        Fail ("No partitions found on system disk {0}." -f $disk.Number)
+    }
+    $last = $parts | Select-Object -Last 1
+    $lastStartMiB = Get-MiB $last.Offset
+    $lastEndMiB = Get-MiB ($last.Offset + $last.Size)
+    Write-Host ("      Last partition: number {0}, offset {1} MiB, ends {2} MiB, drive letter {3}." -f $last.PartitionNumber, $lastStartMiB, $lastEndMiB, $last.DriveLetter)
+
+    if ([string]::IsNullOrEmpty($last.DriveLetter)) {
+        Fail ("The last partition on the disk (number {0}) has no drive letter (system or recovery partition). This script does not delete system partitions. Remove it manually first, or create DATA in Disk Management." -f $last.PartitionNumber)
+    }
+
+    # If the last partition already starts at or after the required DATA
+    # start, it sits entirely inside the DATA region. Shrinking it to end
+    # at the DATA start would be a negative size, so that path is wrong.
+    # Instead, relabel it as REINSTALL-DATA (non-destructive, the files
+    # stay). This is the manual step the user did on 2026-12-02 (whole
+    # D: relabelled as REINSTALL-DATA). Only relabel when it is empty;
+    # if it holds data, stop and let the user decide (delete it, or
+    # relabel it by hand) instead of silently keeping old files in DATA.
+    if ($lastStartMiB -ge $dataStartMiB) {
+        Write-Host ("[5/6] The last partition ({0}:) already starts at {1} MiB, inside the DATA region. Checking whether it is empty..." -f $last.DriveLetter, $lastStartMiB)
+        $vol = Get-Volume -DriveLetter $last.DriveLetter -ErrorAction Stop
+        $usedMiB = Get-MiB ($vol.Size - $vol.SizeRemaining)
+        if ($usedMiB -gt 100) {
+            Fail ("The last partition ({0}:) starts at {1} MiB (inside the DATA region) and holds {2} MiB of data. Delete it first if the data is not needed, or relabel it as REINSTALL-DATA by hand (Disk Management, or Set-Volume -DriveLetter {0} -NewFileSystemLabel REINSTALL-DATA), then re-run this script." -f $last.DriveLetter, $lastStartMiB, $usedMiB)
+        }
+        Write-Host ("      {0}: is empty ({1} MiB used). Relabelling it as REINSTALL-DATA..." -f $last.DriveLetter, $usedMiB)
+        Set-Volume -DriveLetter $last.DriveLetter -NewFileSystemLabel $DataLabel -ErrorAction Stop
+        $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+        if (($null -eq $checkVol) -or ($checkVol.DriveLetter -ne $last.DriveLetter)) {
+            Fail ("Relabelling {0}: as REINSTALL-DATA did not take effect." -f $last.DriveLetter)
+        }
+        Write-Host ""
+        Write-Host "DONE. REINSTALL-DATA partition is ready:"
+        Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2} (relabelled, was empty)." -f $checkVol.DriveLetter, $lastStartMiB, $disk.Number)
+        Write-Host "  Driver backup and .msu download will use this partition."
+        exit 0
+    }
+
+    $targetOffsetMiB = $dataStartMiB
+    if ($lastEndMiB -gt $dataStartMiB) {
+        Write-Host ("[5/6] Shrinking {0}: so it ends at {1} MiB..." -f $last.DriveLetter, $dataStartMiB)
+        $vol = Get-Volume -DriveLetter $last.DriveLetter -ErrorAction Stop
+        $usedBytes = $vol.Size - $vol.SizeRemaining
+        $newSizeBytes = [long]$dataStartMiB * 1MB - [long]$lastStartMiB * 1MB
+        if ($newSizeBytes -le 0) {
+            Fail ("Cannot shrink {0}: to the required DATA start ({1} MiB) because the partition starts at {2} MiB. Choose a smaller OS size." -f $last.DriveLetter, $dataStartMiB, $lastStartMiB)
+        }
+        $marginBytes = 1GB
+        if ($usedBytes -gt ($newSizeBytes - $marginBytes)) {
+            Fail ("Cannot shrink {0}: it holds {1} MiB of data, but after shrinking to end at {2} MiB it would only hold {3} MiB. Free at least {4} MiB on {0}: first, or delete a data partition manually." -f $last.DriveLetter, (Get-MiB $usedBytes), $dataStartMiB, (Get-MiB $newSizeBytes), (Get-MiB ($usedBytes - $newSizeBytes + $marginBytes)))
+        }
+        Write-Host ("      Shrinking {0}: from {1} MiB to {2} MiB (freeing {3} MiB)..." -f $last.DriveLetter, (Get-MiB $last.Size), (Get-MiB $newSizeBytes), ($lastEndMiB - $dataStartMiB))
+        try {
+            Resize-Partition -DriveLetter $last.DriveLetter -Size $newSizeBytes -ErrorAction Stop
+        } catch {
+            Fail ("Resize-Partition on {0}: failed: {1}. Windows could not shrink it that far (unmovable files). Free space, disable hibernation or the pagefile and retry, or create DATA in Disk Management." -f $last.DriveLetter, $_.Exception.Message)
+        }
+        $last = Get-Partition -DriveLetter $last.DriveLetter -ErrorAction Stop
+        $lastEndMiB = Get-MiB ($last.Offset + $last.Size)
+        if ($lastEndMiB -gt $dataStartMiB) {
+            Fail ("Shrink did not free enough space: {0}: still ends at {1} MiB, DATA must start at or after {2} MiB. Free more space or create DATA in Disk Management." -f $last.DriveLetter, $lastEndMiB, $dataStartMiB)
+        }
+        Write-Host ("      Shrink done. {0}: now ends at {1} MiB." -f $last.DriveLetter, $lastEndMiB)
+        if ($lastEndMiB -lt $dataStartMiB) {
+            $targetOffsetMiB = $dataStartMiB
+        } else {
+            $targetOffsetMiB = $lastEndMiB
+        }
+    } else {
+        Write-Host ("[5/6] No shrink needed: the last partition already ends at {0} MiB." -f $lastEndMiB)
+        if ($lastEndMiB -lt $dataStartMiB) {
+            $targetOffsetMiB = $dataStartMiB
+        } else {
+            $targetOffsetMiB = $lastEndMiB
+        }
+    }
+
+    $dataSizeMiB = $diskTotalMiB - $targetOffsetMiB
+    if ($dataSizeMiB -lt $DataMinMiB) {
+        Fail ("Not enough space left for DATA: only {0} MiB from {1} MiB to the end of the disk (minimum 1 GB). Choose a smaller OS size." -f $dataSizeMiB, $targetOffsetMiB)
+    }
+
+    Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $targetOffsetMiB, $dataSizeMiB)
+    $offsetBytes = [long]$targetOffsetMiB * 1MB
+    $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+    $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
+    $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+    if ($null -eq $checkVol) {
+        Fail "DATA partition was created but no volume with label REINSTALL-DATA and a drive letter was found afterwards."
+    }
+    $checkPart = Get-Partition -DriveLetter $checkVol.DriveLetter -ErrorAction Stop
+    $allParts = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne "Reserved" } | Sort-Object Offset)
+    $maxOffset = ($allParts | Measure-Object -Property Offset -Maximum).Maximum
+    if ($checkPart.Offset -ne $maxOffset) {
+        Fail ("DATA was created at {0}: but it is not the last partition on the disk. Do not proceed." -f $checkVol.DriveLetter)
+    }
+
+    Write-Host ""
+    Write-Host "DONE. REINSTALL-DATA partition is ready:"
+    Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $targetOffsetMiB, $dataSizeMiB, $disk.Number)
+    Write-Host "  Driver backup and .msu download will use this partition."
+    exit 0
+} catch {
+    Write-Host ""
+    Write-Host ("FAILED: {0}" -f $_.Exception.Message)
+    exit 1
+}
