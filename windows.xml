@@ -166,6 +166,13 @@
         <!-- <component name="Microsoft-Windows-WinRE-RecoveryAgent" processorArchitecture="%arch%" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
             <UninstallWindowsRE>true</UninstallWindowsRE>
         </component> -->
+        <component name="Microsoft-Windows-International-Core" processorArchitecture="%arch%" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+            <!-- 2026-12-03 §27：oobeSystem 沒有這個元件時，OOBE 一定會顯示「國家／地區」與「鍵盤配置」頁（§15 的五個 Hide 設定管不到這兩頁，2026-12-03 真機首驗失敗就是卡在這裡）。四個值都用 %locale%，trans.sh 會替換成映像的 Default Language（跟 windowsPE 的 International-Core-WinPE 同一個機制）。 -->
+            <InputLocale>%locale%</InputLocale>
+            <SystemLocale>%locale%</SystemLocale>
+            <UILanguage>%locale%</UILanguage>
+            <UserLocale>%locale%</UserLocale>
+        </component>
         <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="%arch%" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
             <UserAccounts>
                 <AdministratorPassword>

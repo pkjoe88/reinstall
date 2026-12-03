@@ -403,6 +403,14 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.sh 用 `bash -n` 過語法、.ps1 維持純 ASCII＋CRLF、括號平衡；提示邏輯與設定檔讀取／防呆邏輯以模擬驗過（預設值、留空、只給 `--username`、只給 `--rdp-username`、兩個名字相同、SSH 是 administrator、設定檔缺失／損壞／名字不合法，全部正確；模擬的 log 輸出裡沒有出現密碼）。VM 上沒有 PowerShell 與真 Windows，實際問兩個名字、建自訂名稱帳號、刪 SSH 帳號、重開機自動登入 RDP 帳號要等下次真機重灌驗。驗證方法：下次重灌時 stage-1 應問 SSH Username 與 RDP Username；裝完 `net user` 應只列出自訂的 RDP 帳號和 Administrator（SSH 帳號已刪）；重開機應直接自動登入 RDP 帳號。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §26。
 
+### 27. OOBE 跳過補洞：oobeSystem 加 International-Core，地區與鍵盤頁不再出現（2026-12-03，`windows.xml`）
+
+- 為什麼：2026-12-03 真機重灌，§15 第一次實機驗證失敗：首次開機停在 OOBE「Is this the right country or region?」國家／地區選擇頁（預設 United States），要手動選 Taiwan、按 Yes 才能繼續。§15 的五個 Hide 設定（HideEULAPage、HideOEMRegistrationScreen、HideOnlineAccountScreens、HideWirelessSetupInOOBE、ProtectYourPC=3）管不到地區頁與鍵盤配置頁：這兩頁由 oobeSystem 的 `Microsoft-Windows-International-Core` 元件控制，windows.xml 的 oobeSystem 裡沒有這個元件，OOBE 一定會顯示它們。
+- 改了什麼：`windows.xml` 的 oobeSystem 加 `Microsoft-Windows-International-Core` 元件（跟 windowsPE 的 `Microsoft-Windows-International-Core-WinPE` 同一個寫法），四個值都用 `%locale%`：`InputLocale`、`SystemLocale`、`UILanguage`、`UserLocale`。trans.sh 本來就會把全部 `%locale%` 替換成映像的 Default Language（第 8770、8778 行，`locale=$(get_selected_image_prop 'Default Language')` 加 sed），所以不用改 trans.sh，地區與鍵盤頁都會被跳過。§15 的五個 Hide 設定不動（它們是對的，只是管不到這兩頁）。
+- 注意：地區預設是映像的 Default Language（en-US IoT LTSC 映像就是 en-US），不是台灣；首次開機自動化（§12）裝好語言包後會把顯示語言與地區改成 zh-TW，最終狀態不變。其他 OOBE 頁面（隱私、帳號、WiFi）還沒驗證過，下次重灌要從頭確認 OOBE 是否真的全跳過。
+- 驗證：XML well-formed（python ElementTree）；`%locale%` 替換成 en-US 與 zh-TW 後都 well-formed；oobeSystem 現在有 International-Core 與 Shell-Setup 兩個元件，五個 Hide 設定原封不動。VM 上沒有真 Windows，OOBE 是否真的全跳過要等下次真機重灌驗。驗證方法：下次重灌後首次開機應直接到登入畫面，不出現國家／地區、鍵盤、隱私、帳號、WiFi 任何一頁。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §27。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
