@@ -348,6 +348,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - OS 大小：總指揮開頭會問（預設 140、最小 40），輸入後一路用到底（建 DATA 的起點計算、傳給 reinstall.bat 的 `--os-size-gb`）。不寫死，因為每台機器的碟大小不同。
 - reinstall.bat 的參數：總指揮跑 `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 IoT Enterprise LTSC 2024" --os-size-gb <GB>`。連結用雙引號包起來傳（網址裡有 `?` 與 `&`）。reinstall.bat 仍會在 stage-1 問 root 帳號密碼（總指揮不代填、不寫死密碼），問完才重開機進安裝環境。
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 `::` 註解、沒有 IF／FOR 區塊內的 echo 裸括號（2026-12-01 v8 的教訓，逐行檢查過）；.ps1 維持純 ASCII＋CRLF、括號平衡；.bat 的流程以靜態檢查驗過（每步的呼叫、參數、失敗停下邏輯）。VM 上沒有真 Windows，diskpart／Resize-Partition 實際切分區、reinstall.bat 實際跑要等下次真機驗。
+- 2026-12-03 真機首跑抓到一個 bug：OS 大小驗證 `echo %OS_SIZE% | findstr` 因為 `|` 前有空格，echo 會多輸出一個尾端空格，`^[0-9][0-9]*$` 永遠對不上，連合法的 150 都被判無效。已修正：`|` 前的空格拿掉（`echo %OS_SIZE%| findstr`），驗過 150 通過、非數字仍擋下。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §22。
 
 

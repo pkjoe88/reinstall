@@ -68,7 +68,7 @@ REM --- ask OS size ---
 set "OS_SIZE="
 set /p "OS_SIZE=OS size in GB, default 140, minimum 40: "
 if "%OS_SIZE%"=="" set "OS_SIZE=140"
-echo %OS_SIZE% | findstr /r "^[0-9][0-9]*$" >nul
+echo %OS_SIZE%| findstr /r "^[0-9][0-9]*$" >nul
 if errorlevel 1 goto :bad_os_size
 if %OS_SIZE% LSS 40 goto :bad_os_size
 call :log "OS size: %OS_SIZE% GB"
