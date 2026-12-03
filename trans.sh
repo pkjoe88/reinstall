@@ -3980,6 +3980,14 @@ EOF
     else
         warn "custom setup script not found, skip"
     fi
+    #    create-user-account.ps1（同上，2026-12-03 新增）：首次開機時由
+    #    windows-custom-setup.bat 呼叫（SYSTEM 身分），從
+    #    Panther\Unattend.xml 讀 root 密碼、建立 user 帳號（Administrators
+    #    群組）。下載失敗不中斷安裝（grace=true），沒檔案時
+    #    windows-custom-setup.bat 會跳過。
+    if ! download "$confhome/tools/create-user-account.ps1" "$os_dir/create-user-account.ps1" true true; then
+        warn "create-user-account script not found, skip (user account will not be auto-created)"
+    fi
 
     # 9. 首次開機自動化（fork 專屬）
     #    first-boot-setup.ps1：語言／FoD／更新／驅動匯出（狀態機＋重開接續），

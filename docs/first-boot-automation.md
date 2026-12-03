@@ -44,6 +44,14 @@ RunOnce、下次登入再試（最多 5 次）。
   桌面圖示 5 項全顯示（寫進 Default profile，新帳號首次登入即
   繼承）與關閉 Windows Defender 防火牆（三個設定檔全關，阿達
   2026-12-02 指定；只關防火牆，不關 Defender 防毒）。
+- `windows-custom-setup.bat` 開頭還會建立 `user` 帳號（阿達
+  2026-12-03 指定：個人用帳號叫 `user`，RDP／日常用；root 給 SSH
+  用，不直接用 Administrator 登入）。呼叫
+  `tools/create-user-account.ps1`，從
+  `C:\Windows\Panther\Unattend.xml` 讀 root 的密碼（base64 解
+  開、去掉尾端 `Password` 後綴），用同一個密碼建 `user` 並加進
+  Administrators 群組。帳號已存在就跳過；失敗只寫 log、不擋後面
+  流程。密碼不寫 log、不印螢幕。
 - `first-boot-setup.ps1` 是狀態機：進度寫在
   `C:\first-boot-automation\state.txt`（`階段|次數`），重開後由
   排程工作 `FirstBootAutomation`（SYSTEM，開機觸發）接著跑；每
@@ -93,6 +101,9 @@ RunOnce、下次登入再試（最多 5 次）。
 - 第一次登入的桌面就有 5 個圖示（本機、root 的使用者文件、網路、
   資源回收筒、控制台）；防火牆已關（控制台 → Windows Defender
   防火牆 → 自訂設定可驗，或跑 `netsh advfirewall show allprofiles state`）。
+- 登入畫面除了 root 還有 `user` 帳號可選，密碼跟 root 相同；用
+  `user` 登入就是繁中桌面（首次登入 RunOnce 會設顯示語言），
+  桌面同樣有 5 個圖示（新帳號首次登入繼承 Default profile）。
 - 第一次登入時 `first-boot-logon.ps1` 也會把開始功能表 5 項都關掉
   （最近新增的應用程式、建議的檔案／最近使用的檔案／捷徑清單項目、
   提示／捷徑／新應用程式建議、常用應用程式、帳戶相關通知），設定 →
@@ -147,6 +158,9 @@ RunOnce、下次登入再試（最多 5 次）。
   `DONE|0`；卡在哪一階段、重試幾次都看得到）。
 - 登入那步的 log：`%TEMP%\first-boot-logon.log`（登入的使用者
   自己的 Temp）。
+- 建 `user` 帳號的 log：
+  `C:\first-boot-automation\create-user-account.log`（失敗原因、
+  已存在跳過都寫在這裡；密碼不會出現在 log 裡）。
 - 看 log 最後幾行就知道哪個階段跳過／失敗，照上面的手動補跑即可。
 
 ## 測試狀況

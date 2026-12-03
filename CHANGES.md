@@ -365,6 +365,19 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §23。
 
 
+
+### 24. 首次開機自動建立 user 帳號：個人用帳號，密碼跟 root 相同（2026-12-03，新增 `tools/create-user-account.ps1`、`windows-custom-setup.bat`、`trans.sh`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：阿達重灌時把帳號命名為 root（SSH 用），個人習慣不直接用 Administrator 登入，裝完都會再另外建一個使用者帳號自己用。2026-12-03 他說了，那個帳號就叫 `user`（RDP／日常用）。之前每次重灌都要他手動建，現在首次開機自動建好。
+- 改了什麼：
+  (a) 新增 `tools/create-user-account.ps1`（純 ASCII＋CRLF）。由 `windows-custom-setup.bat` 在 SetupComplete 時呼叫（SYSTEM 身分，首次登入之前跑）。從 `C:\Windows\Panther\Unattend.xml` 讀密碼：先試 AutoLogon 的 `<Value>`，再試 LocalAccount 的 `<Value>`，最後試 AdministratorPassword 的 `<Value>`。`<Value>` 是 base64（UTF-16LE 編碼的 `密碼＋"Password"`，AutoLogon／LocalAccount）或 `密碼＋"AdministratorPassword"`（AdministratorPassword），reinstall.sh 就是這樣算的（`password-windows-user-base64`／`password-windows-administrator-base64`）；解開後去掉尾端後綴就是明文密碼，跟 root 的密碼相同。密碼只在記憶體裡用：絕不寫進任何 log、檔案，不印到螢幕，用完就清掉（`$plainPassword = $null`）；建立帳號用 `New-LocalUser`＋SecureString，不走 `net user`（命令列會洩漏密碼）。建好後加進 Administrators 群組並驗證在群組裡。帳號已存在時跳過不重建。
+  (b) `windows-custom-setup.bat` 開頭加第 0 節：檔案在就呼叫 `create-user-account.ps1`，不在就跳過。失敗不擋後面流程（UAC、防火牆、桌面圖示等照跑）。
+  (c) `trans.sh` 第 8 步加下載 `tools/create-user-account.ps1` 到 C: 根目錄（跟 `windows-custom-setup.bat` 同一步，grace=true，下載失敗只警告、不中斷安裝）。
+- 失敗處理：Unattend.xml 找不到、讀不到、密碼解不開（Value 缺失或後綴對不上）、建立失敗、加群組失敗，全部只寫 log、不擋後面流程、不影響首次開機自動化（語言／FoD／更新／驅動照跑）。Log 在 `C:\first-boot-automation\create-user-account.log`。腳本跑完自行刪除（跟 `windows-custom-setup.bat` 同一個慣例），log 留著。
+- 注意：這次正在跑的重灌（2026-12-03，stage-1 剛輸入 root）也可能吃到新版——trans.sh 下載首次開機腳本是在安裝環境裡、stage-1 之後；推得夠快就吃得到，吃不到也沒關係（下次重灌一定吃得到，帳號手動建即可）。
+- 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡；解碼邏輯以假 Unattend.xml 模擬驗過（AutoLogon／LocalAccount／AdministratorPassword 三種 Value、密碼本身以 Password 結尾、Value 缺失、base64 損壞，全部正確；模擬的 log 輸出裡沒有出現密碼）。VM 上沒有 PowerShell 與真 Windows，實際建立帳號、加群組、首次登入要等下次真機重灌驗。驗證方法：裝完登入畫面應有 `user` 帳號可選，用 root 的密碼能登入；`net localgroup Administrators` 應列出 `user`。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §24。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

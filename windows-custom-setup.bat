@@ -11,10 +11,20 @@ REM 2026-11-30 另加阿達給的 4 個 .reg：UAC 全關、L2TP 過 NAT、
 REM 右鍵「管理員取得所有權」、SMB 訪客驗證（見 CHANGES.md 第 9 節）。
 REM 使用者層級的設定寫進 Default 使用者登錄檔，新帳號首次登入即生效。
 REM 跑完自行刪除。
+REM 2026-12-03 另加建立 user 帳號：個人用帳號（RDP／日常用），密碼跟
+REM root 相同，見第 0 節（CHANGES.md 第 24 節）。
 REM
 REM 本檔為 UTF-8 with BOM＋開頭 chcp 65001 雙重保險：cmd 讀到 BOM 或
 REM 切到 UTF-8 才會正確解中文，右鍵選單的「命令提示符」才不會亂碼。
 REM ============================================================
+
+REM ================= 0. 建立 user 帳號 =================
+REM 阿達指定（2026-12-03）：個人用帳號叫 user，RDP／日常用；root 給
+REM SSH 用，不直接用 Administrator 登入。裝完自動建好，不用手動建。
+REM 密碼跟 root 相同，從 C:\Windows\Panther\Unattend.xml 讀出來
+REM （詳見 tools/create-user-account.ps1；密碼不寫 log、不印螢幕）。
+REM 失敗不擋後面流程；腳本不在就跳過。
+if exist "%SystemDrive%\create-user-account.ps1" powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%SystemDrive%\create-user-account.ps1"
 
 REM ================= 1. 系統層級（HKLM） =================
 
