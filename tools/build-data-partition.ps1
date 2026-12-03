@@ -173,33 +173,50 @@ try {
 
     $targetOffsetMiB = $dataStartMiB
     if ($lastEndMiB -gt $dataStartMiB) {
-        Write-Host ("[5/6] Shrinking {0}: so it ends at {1} MiB..." -f $last.DriveLetter, $dataStartMiB)
         $vol = Get-Volume -DriveLetter $last.DriveLetter -ErrorAction Stop
         $usedBytes = $vol.Size - $vol.SizeRemaining
-        $newSizeBytes = [long]$dataStartMiB * 1MB - [long]$lastStartMiB * 1MB
-        if ($newSizeBytes -le 0) {
-            Fail ("Cannot shrink {0}: to the required DATA start ({1} MiB) because the partition starts at {2} MiB. Choose a smaller OS size." -f $last.DriveLetter, $dataStartMiB, $lastStartMiB)
-        }
-        $marginBytes = 1GB
-        if ($usedBytes -gt ($newSizeBytes - $marginBytes)) {
-            Fail ("Cannot shrink {0}: it holds {1} MiB of data, but after shrinking to end at {2} MiB it would only hold {3} MiB. Free at least {4} MiB on {0}: first, or delete a data partition manually." -f $last.DriveLetter, (Get-MiB $usedBytes), $dataStartMiB, (Get-MiB $newSizeBytes), (Get-MiB ($usedBytes - $newSizeBytes + $marginBytes)))
-        }
-        Write-Host ("      Shrinking {0}: from {1} MiB to {2} MiB (freeing {3} MiB)..." -f $last.DriveLetter, (Get-MiB $last.Size), (Get-MiB $newSizeBytes), ($lastEndMiB - $dataStartMiB))
-        try {
-            Resize-Partition -DriveLetter $last.DriveLetter -Size $newSizeBytes -ErrorAction Stop
-        } catch {
-            Fail ("Resize-Partition on {0}: failed: {1}. Windows could not shrink it that far (unmovable files). Free space, disable hibernation or the pagefile and retry, or create DATA in Disk Management." -f $last.DriveLetter, $_.Exception.Message)
-        }
-        $last = Get-Partition -DriveLetter $last.DriveLetter -ErrorAction Stop
-        $lastEndMiB = Get-MiB ($last.Offset + $last.Size)
-        if ($lastEndMiB -gt $dataStartMiB) {
-            Fail ("Shrink did not free enough space: {0}: still ends at {1} MiB, DATA must start at or after {2} MiB. Free more space or create DATA in Disk Management." -f $last.DriveLetter, $lastEndMiB, $dataStartMiB)
-        }
-        Write-Host ("      Shrink done. {0}: now ends at {1} MiB." -f $last.DriveLetter, $lastEndMiB)
-        if ($lastEndMiB -lt $dataStartMiB) {
+        $usedMiB = Get-MiB $usedBytes
+        # If the last partition is empty, deleting it beats shrinking it
+        # to a useless stub. (2026-12-03: shrinking an empty D: left a
+        # 5.88 GB stub next to a 67.3 GB DATA; the stub had to be deleted
+        # by hand.) The freed space before the DATA start becomes
+        # unallocated, which the OS partition and installer use.
+        if ($usedMiB -le 100) {
+            Write-Host ("[5/6] The last partition ({0}:) is empty ({1} MiB used). Deleting it instead of shrinking it to a stub..." -f $last.DriveLetter, $usedMiB)
+            try {
+                Remove-Partition -DriveLetter $last.DriveLetter -Confirm:$false -ErrorAction Stop
+            } catch {
+                Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
+            }
+            Write-Host ("      {0}: deleted. DATA will be created from {1} MiB." -f $last.DriveLetter, $dataStartMiB)
             $targetOffsetMiB = $dataStartMiB
         } else {
-            $targetOffsetMiB = $lastEndMiB
+            Write-Host ("[5/6] Shrinking {0}: so it ends at {1} MiB..." -f $last.DriveLetter, $dataStartMiB)
+            $newSizeBytes = [long]$dataStartMiB * 1MB - [long]$lastStartMiB * 1MB
+            if ($newSizeBytes -le 0) {
+                Fail ("Cannot shrink {0}: to the required DATA start ({1} MiB) because the partition starts at {2} MiB. Choose a smaller OS size." -f $last.DriveLetter, $dataStartMiB, $lastStartMiB)
+            }
+            $marginBytes = 1GB
+            if ($usedBytes -gt ($newSizeBytes - $marginBytes)) {
+                Fail ("Cannot shrink {0}: it holds {1} MiB of data, but after shrinking to end at {2} MiB it would only hold {3} MiB. Free at least {4} MiB on {0}: first, or delete a data partition manually." -f $last.DriveLetter, (Get-MiB $usedBytes), $dataStartMiB, (Get-MiB $newSizeBytes), (Get-MiB ($usedBytes - $newSizeBytes + $marginBytes)))
+            }
+            Write-Host ("      Shrinking {0}: from {1} MiB to {2} MiB (freeing {3} MiB)..." -f $last.DriveLetter, (Get-MiB $last.Size), (Get-MiB $newSizeBytes), ($lastEndMiB - $dataStartMiB))
+            try {
+                Resize-Partition -DriveLetter $last.DriveLetter -Size $newSizeBytes -ErrorAction Stop
+            } catch {
+                Fail ("Resize-Partition on {0}: failed: {1}. Windows could not shrink it that far (unmovable files). Free space, disable hibernation or the pagefile and retry, or create DATA in Disk Management." -f $last.DriveLetter, $_.Exception.Message)
+            }
+            $last = Get-Partition -DriveLetter $last.DriveLetter -ErrorAction Stop
+            $lastEndMiB = Get-MiB ($last.Offset + $last.Size)
+            if ($lastEndMiB -gt $dataStartMiB) {
+                Fail ("Shrink did not free enough space: {0}: still ends at {1} MiB, DATA must start at or after {2} MiB. Free more space or create DATA in Disk Management." -f $last.DriveLetter, $lastEndMiB, $dataStartMiB)
+            }
+            Write-Host ("      Shrink done. {0}: now ends at {1} MiB." -f $last.DriveLetter, $lastEndMiB)
+            if ($lastEndMiB -lt $dataStartMiB) {
+                $targetOffsetMiB = $dataStartMiB
+            } else {
+                $targetOffsetMiB = $lastEndMiB
+            }
         }
     } else {
         Write-Host ("[5/6] No shrink needed: the last partition already ends at {0} MiB." -f $lastEndMiB)
