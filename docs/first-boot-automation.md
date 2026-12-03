@@ -44,20 +44,24 @@ RunOnce、下次登入再試（最多 5 次）。
   桌面圖示 5 項全顯示（寫進 Default profile，新帳號首次登入即
   繼承）與關閉 Windows Defender 防火牆（三個設定檔全關，阿達
   2026-12-02 指定；只關防火牆，不關 Defender 防毒）。
-- `windows-custom-setup.bat` 開頭還會建立 `user` 帳號（阿達
-  2026-12-03 指定：個人用帳號叫 `user`，RDP／日常用）。呼叫
-  `tools/create-user-account.ps1`，從
-  `C:\Windows\Panther\Unattend.xml` 讀 root 的密碼（base64 解
-  開、去掉尾端 `Password` 後綴），用同一個密碼建 `user` 並加進
-  Administrators 群組。建好之後把 Winlogon 自動登入改成 `user`
- （`DefaultUserName`＝`user`，`DefaultPassword` 不動、
-  `AutoAdminLogon`＝1，寫完讀回驗證），再把 `root` 刪掉——
-  root 只在重灌時需要（Alpine 重開機），Windows 建成之後 SSH
-  就沒用了；最後只剩 `user`＋Administrator 兩個帳號。刪 root
-  之前先驗過 user 在 Administrators 群組裡、自動登入已改成
-  user，任一項不通過就不刪（寧可多一個帳號，也不要鎖住自己）。
-  帳號已存在就跳過不重建；失敗只寫 log、不擋後面流程。密碼不
-  寫 log、不印螢幕。
+- `windows-custom-setup.bat` 開頭還會建立 RDP 帳號（阿達
+  2026-12-03 指定：個人用帳號，RDP／日常用；stage-1 問到的
+  RDP Username，預設 `user`，可自訂——見 CHANGES.md 第 26 節）。
+  呼叫 `tools/create-user-account.ps1`，帳號名稱從
+  `C:\create-user-account.conf` 讀（trans.sh 第 8 步寫進去的
+  `SSH_USERNAME`／`RDP_USERNAME`；沒有這個檔案就預設 `user`／
+  `root`）。密碼從 `C:\Windows\Panther\Unattend.xml` 讀 SSH 帳號
+  的密碼（base64 解開、去掉尾端 `Password` 後綴），用同一個密碼
+  建 RDP 帳號並加進 Administrators 群組。建好之後把 Winlogon
+  自動登入改成 RDP 帳號（`DefaultUserName`＝RDP 帳號名，
+  `DefaultPassword` 不動、`AutoAdminLogon`＝1，寫完讀回驗證），
+  再把 SSH 帳號刪掉——SSH 帳號只在重灌時需要（Alpine 重開機），
+  Windows 建成之後 SSH 就沒用了；最後只剩 RDP 帳號＋Administrator
+  兩個帳號。刪之前先驗過 RDP 帳號在 Administrators 群組裡、自動
+  登入已改成 RDP 帳號，任一項不通過就不刪（寧可多一個帳號，也不
+  要鎖住自己）。兩個名字相同時只留一個帳號、不刪；SSH 帳號是內建
+  Administrator 時也不刪。帳號已存在就跳過不重建；失敗只寫 log、
+  不擋後面流程。密碼不寫 log、不印螢幕。
 - `first-boot-setup.ps1` 是狀態機：進度寫在
   `C:\first-boot-automation\state.txt`（`階段|次數`），重開後由
   排程工作 `FirstBootAutomation`（SYSTEM，開機觸發）接著跑；每
@@ -104,13 +108,14 @@ RunOnce、下次登入再試（最多 5 次）。
   也沒關係，但更新那次重開會把你登出。
 - 第一次看到的桌面可能是英文的：登入時 RunOnce 會把顯示語言設
   成繁中，**登出再登入一次（或重開）就是繁中桌面**。
-- 第一次登入的桌面就有 5 個圖示（本機、user 的使用者文件、網路、
+- 第一次登入的桌面就有 5 個圖示（本機、RDP 帳號的使用者文件、網路、
   資源回收筒、控制台）；防火牆已關（控制台 → Windows Defender
   防火牆 → 自訂設定可驗，或跑 `netsh advfirewall show allprofiles state`）。
-- 登入畫面只有 `user`（自動登入，不用選）與 Administrator 可選，
-  `root` 已經在首次開機刪掉了；`user` 的密碼跟安裝時 root 的密碼
-  相同。用 `user` 登入就是繁中桌面（首次登入 RunOnce 會設顯示語言），
-  桌面同樣有 5 個圖示（新帳號首次登入繼承 Default profile）。
+- 登入畫面只有 RDP 帳號（自動登入，不用選；預設叫 `user`，stage-1
+  可自訂）與 Administrator 可選，SSH 帳號（預設 `root`）已經在首次
+  開機刪掉了；RDP 帳號的密碼跟安裝時 SSH 帳號的密碼相同。用 RDP
+  帳號登入就是繁中桌面（首次登入 RunOnce 會設顯示語言），桌面同樣
+  有 5 個圖示（新帳號首次登入繼承 Default profile）。
 - 第一次登入時 `first-boot-logon.ps1` 也會把開始功能表 5 項都關掉
   （最近新增的應用程式、建議的檔案／最近使用的檔案／捷徑清單項目、
   提示／捷徑／新應用程式建議、常用應用程式、帳戶相關通知），設定 →
@@ -165,10 +170,11 @@ RunOnce、下次登入再試（最多 5 次）。
   `DONE|0`；卡在哪一階段、重試幾次都看得到）。
 - 登入那步的 log：`%TEMP%\first-boot-logon.log`（登入的使用者
   自己的 Temp）。
-- 建 `user` 帳號、改自動登入、刪 `root` 的 log：
+- 建 RDP 帳號、改自動登入、刪 SSH 帳號的 log：
   `C:\first-boot-automation\create-user-account.log`（失敗原因、
-  已存在跳過、自動登入改了沒、root 刪了沒都寫在這裡；密碼不會
-  出現在 log 裡）。
+  已存在跳過、自動登入改了沒、SSH 帳號刪了沒都寫在這裡；密碼不會
+  出現在 log 裡）。帳號名稱的設定檔在 `C:\create-user-account.conf`
+  （trans.sh 第 8 步寫的，帳號名稱而已、沒有密碼）。
 - 看 log 最後幾行就知道哪個階段跳過／失敗，照上面的手動補跑即可。
 
 ## 測試狀況

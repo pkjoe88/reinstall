@@ -1,19 +1,34 @@
 # create-user-account.ps1
-# First boot: create the "user" local account, switch auto-logon to it,
-# then delete the "root" account (pkjoe88/reinstall fork).
+# First boot: create the RDP local account, switch auto-logon to it,
+# then delete the SSH account (pkjoe88/reinstall fork).
 # Called by windows-custom-setup.bat during SetupComplete (SYSTEM identity,
 # before first logon).
 #
-# Why: the reinstall needs an account named "root" (stage-1 prompt) because
-# the Alpine install environment can only reboot as root; that is the only
-# reason "root" exists. Once Windows is built, SSH is no longer used, so
-# "root" is just clutter. The user wants only two accounts left in
-# Windows: "user" (RDP / daily use) and the built-in Administrator
-# (untouched, kept as a backup). "user" is created here with the same
-# password as root, auto-logon is switched to "user", and "root" is
-# deleted -- in that order.
+# Why: stage-1 asks for two usernames (CHANGES.md section 26): the SSH
+# account (install-environment account; Alpine can only reboot as root)
+# and the RDP account (personal / daily use). The SSH account exists only
+# because the reinstall needs it; once Windows is built, SSH is no longer
+# used, so the SSH account is just clutter. The user wants only two
+# accounts left in Windows: the RDP account and the built-in Administrator
+# (untouched, kept as a backup). The RDP account is created here with the
+# same password as the SSH account, auto-logon is switched to it, and the
+# SSH account is deleted -- in that order.
 #
-# Password: same as root. It is read from C:\Windows\Panther\Unattend.xml
+# Account names: trans.sh writes the stage-1 answers to
+# C:\create-user-account.conf as SSH_USERNAME=... / RDP_USERNAME=...
+# (step 8, next to this script). This script reads that file; a missing
+# or invalid file falls back to "user" / "root", so installs from before
+# section 26 behave exactly as before. Names are validated with the same
+# rules as reinstall.sh assert_username_valid (not empty, not "none",
+# none of / \ [ ] : | < > + = ; , ? * % @).
+# The config file is left in place after the run (usernames only, no
+# secrets); this script deletes itself, as before.
+#
+# Guards: if the RDP username is the same as the SSH username there is
+# only one account, so nothing is deleted. If the SSH account is the
+# built-in Administrator it cannot be deleted, so it is left alone.
+#
+# Password: same as the SSH account. It is read from C:\Windows\Panther\Unattend.xml
 # (cached by setup.exe; trans.sh also copies the substituted answer file
 # there in step 10). The <Value> is base64(UTF-16LE(password + "Password"))
 # for the user / AutoLogon entries, or base64(UTF-16LE(password +
@@ -23,13 +38,14 @@
 # file, never printed, and cleared before the script exits.
 #
 # Order (each step verifies before the next one runs):
-#   A. Make sure "user" exists and is in Administrators.
-#   B. Switch Winlogon auto-logon to "user" (DefaultUserName=user,
+#   A. Make sure the RDP account exists and is in Administrators.
+#   B. Switch Winlogon auto-logon to the RDP account (DefaultUserName,
 #      DefaultPassword left alone unless missing, AutoAdminLogon=1),
-#      and verify DefaultUserName reads back as "user".
-#   C. Delete "root" -- only if A and B both verified. If "user" is
-#      not ready or auto-logon still points at root, "root" is left
-#      alone (better an extra account than a locked-out machine).
+#      and verify DefaultUserName reads back as the RDP account.
+#   C. Delete the SSH account -- only if A and B both verified. If the
+#      RDP account is not ready or auto-logon still points at the SSH
+#      account, the SSH account is left alone (better an extra account
+#      than a locked-out machine).
 #
 # Failure never blocks the rest of first boot: any error is logged and
 # the script exits 0 (windows-custom-setup.bat continues with the rest).
@@ -37,8 +53,13 @@
 # Log: C:\first-boot-automation\create-user-account.log
 # This script is pure ASCII with CRLF endings.
 
-$AccountName = "user"
-$RootAccountName = "root"
+# Account names (see header): from C:\create-user-account.conf when
+# present and valid, otherwise the defaults below.
+$ConfigPath = "$env:SystemDrive\create-user-account.conf"
+$DefaultAccountName = "user"
+$DefaultRootAccountName = "root"
+$AccountName = $DefaultAccountName
+$RootAccountName = $DefaultRootAccountName
 $UnattendPath = "$env:SystemDrive\Windows\Panther\Unattend.xml"
 $LogDir = "$env:SystemDrive\first-boot-automation"
 $LogFile = Join-Path $LogDir "create-user-account.log"
@@ -122,14 +143,66 @@ function Test-UserInAdministrators {
     return $false
 }
 
+function Test-AccountNameValid {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    $Name = $Name.Trim()
+    if ($Name.ToLowerInvariant() -eq "none") { return $false }
+    # Same illegal set as reinstall.sh assert_username_valid:
+    # / \ [ ] : | < > + = ; , ? * % @ (plus double quote, not allowed in SAM names)
+    if ($Name -match '[/\\:\[\]|<>+=;,?*%@"]') { return $false }
+    return $true
+}
+
+function Read-AccountConfig {
+    # Read SSH_USERNAME / RDP_USERNAME from the config file written by
+    # trans.sh step 8. Missing file, unreadable file or invalid names
+    # keep the defaults; nothing here fails the script.
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        Write-Log "create-user-account: config file not found, using defaults (account=$DefaultAccountName, ssh account=$DefaultRootAccountName)"
+        return
+    }
+    $sshName = $null
+    $rdpName = $null
+    try {
+        foreach ($line in (Get-Content -LiteralPath $ConfigPath -ErrorAction Stop)) {
+            $line = $line.Trim()
+            if (($line -eq "") -or $line.StartsWith("#")) { continue }
+            $eq = $line.IndexOf("=")
+            if ($eq -le 0) { continue }
+            $key = $line.Substring(0, $eq).Trim()
+            $value = $line.Substring($eq + 1).Trim()
+            if ($key -eq "SSH_USERNAME") { $sshName = $value }
+            elseif ($key -eq "RDP_USERNAME") { $rdpName = $value }
+        }
+    } catch {
+        Write-Log ("create-user-account: cannot read config file, using defaults: {0}" -f $_.Exception.Message)
+        return
+    }
+    if (Test-AccountNameValid -Name $sshName) {
+        $script:RootAccountName = $sshName.Trim()
+    } else {
+        Write-Log "create-user-account: SSH username in config is missing or invalid, using default"
+    }
+    if (Test-AccountNameValid -Name $rdpName) {
+        $script:AccountName = $rdpName.Trim()
+    } else {
+        Write-Log "create-user-account: RDP username in config is missing or invalid, using default"
+    }
+    Write-Log ("create-user-account: using account={0}, ssh account={1}" -f $script:AccountName, $script:RootAccountName)
+}
+
 try {
     if (-not (Test-Path $LogDir)) {
         New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
     }
 
-    Write-Log "create-user-account: start (account=$AccountName, switch auto-logon, delete root)"
+    Read-AccountConfig
+    $sameName = ($AccountName.ToLowerInvariant() -eq $RootAccountName.ToLowerInvariant())
+    $sshIsBuiltinAdmin = ($RootAccountName.ToLowerInvariant() -eq "administrator")
+    Write-Log ("create-user-account: start (account={0}, ssh account={1}, switch auto-logon, delete ssh account)" -f $AccountName, $RootAccountName)
 
-    # ---- Phase A: make sure "user" exists and is in Administrators ----
+    # ---- Phase A: make sure the RDP account exists and is in Administrators ----
     $userReady = $false
     $existing = Get-LocalUser -Name $AccountName -ErrorAction SilentlyContinue
     if ($null -ne $existing) {
@@ -153,7 +226,7 @@ try {
     } else {
         $pw = Get-RootPassword
         if ($null -eq $pw) {
-            Write-Log "create-user-account: no password available, cannot create account, will not delete root"
+            Write-Log "create-user-account: no password available, cannot create account, will not delete ssh account"
         } else {
             $secure = $null
             try {
@@ -181,10 +254,10 @@ try {
         }
     }
 
-    # ---- Phase B: switch Winlogon auto-logon to "user" ----
+    # ---- Phase B: switch Winlogon auto-logon to the RDP account ----
     $autologonSwitched = $false
     if (-not $userReady) {
-        Write-Log "create-user-account: user account not ready, skip auto-logon switch and root deletion"
+        Write-Log ("create-user-account: {0} account not ready, skip auto-logon switch and ssh account deletion" -f $AccountName)
     } else {
         try {
             if (-not (Test-Path $WinlogonPath)) {
@@ -203,7 +276,7 @@ try {
             if ([string]::IsNullOrEmpty($currentPass)) {
                 $pw2 = Get-RootPassword
                 if ($null -eq $pw2) {
-                    Write-Log "create-user-account: auto-logon DefaultPassword missing and password not available, will not delete root"
+                    Write-Log "create-user-account: auto-logon DefaultPassword missing and password not available, will not delete ssh account"
                 } else {
                     Set-ItemProperty -Path $WinlogonPath -Name "DefaultPassword" -Value $pw2 -Type String -ErrorAction Stop
                     Write-Log "create-user-account: auto-logon DefaultPassword set (value not logged)"
@@ -225,27 +298,35 @@ try {
         }
     }
 
-    # ---- Phase C: delete "root" (only if A and B both verified) ----
+    # ---- Phase C: delete the SSH account (only if A and B both verified) ----
     if ((-not $userReady) -or (-not $autologonSwitched)) {
-        Write-Log "create-user-account: safety gate not passed, root account left alone"
+        Write-Log "create-user-account: safety gate not passed, ssh account left alone"
+    } elseif ($sameName) {
+        # RDP username is the same as the SSH username: there is only one
+        # account, and deleting it would leave no account at all.
+        Write-Log ("create-user-account: RDP username is the same as SSH username ({0}), keeping the only account; nothing to delete" -f $AccountName)
+    } elseif ($sshIsBuiltinAdmin) {
+        # The SSH account is the built-in Administrator: it cannot be
+        # deleted (and it is the backup account), so leave it alone.
+        Write-Log "create-user-account: SSH account is the built-in Administrator, leaving it alone"
     } else {
         $rootExisting = Get-LocalUser -Name $RootAccountName -ErrorAction SilentlyContinue
         if ($null -eq $rootExisting) {
-            Write-Log "create-user-account: root account does not exist, nothing to delete"
+            Write-Log ("create-user-account: ssh account {0} does not exist, nothing to delete" -f $RootAccountName)
         } else {
             # Final re-check right before the irreversible step.
             if (-not (Test-UserInAdministrators -Name $AccountName)) {
-                Write-Log "create-user-account: user no longer in Administrators, will not delete root"
+                Write-Log ("create-user-account: {0} no longer in Administrators, will not delete ssh account" -f $AccountName)
             } else {
                 try {
                     Remove-LocalUser -Name $RootAccountName -ErrorAction Stop
                     if ($null -eq (Get-LocalUser -Name $RootAccountName -ErrorAction SilentlyContinue)) {
-                        Write-Log "create-user-account: root account deleted"
+                        Write-Log ("create-user-account: ssh account {0} deleted" -f $RootAccountName)
                     } else {
-                        Write-Log "create-user-account: root account delete reported success but account still exists"
+                        Write-Log ("create-user-account: ssh account {0} delete reported success but account still exists" -f $RootAccountName)
                     }
                 } catch {
-                    Write-Log ("create-user-account: failed to delete root account: {0}" -f $_.Exception.Message)
+                    Write-Log ("create-user-account: failed to delete ssh account {0}: {1}" -f $RootAccountName, $_.Exception.Message)
                 }
             }
         }

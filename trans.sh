@@ -3988,6 +3988,16 @@ EOF
     if ! download "$confhome/tools/create-user-account.ps1" "$os_dir/create-user-account.ps1" true true; then
         warn "create-user-account script not found, skip (user account will not be auto-created)"
     fi
+    #    create-user-account.conf（同上，2026-12-03 新增 §26）：把 stage-1
+    #    问到的 SSH／RDP 用户名写进 C:\create-user-account.conf，首次开机
+    #    时 create-user-account.ps1 读它（读不到就默认 root／user）。
+    #    只有 Windows 才需要（本函数只在 Windows 流程跑）；rdp_username
+    #    没填时默认 user。设定档只有账号名称、没有密码。
+    rdp_username=${rdp_username:-user}
+    {
+        printf '%s\n' "SSH_USERNAME=$username"
+        printf '%s\n' "RDP_USERNAME=$rdp_username"
+    } > "$os_dir/create-user-account.conf"
 
     # 9. 首次開機自動化（fork 專屬）
     #    first-boot-setup.ps1：語言／FoD／更新／驅動匯出（狀態機＋重開接續），

@@ -390,6 +390,18 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 注意：root 的使用者設定檔資料夾（`C:\Users\root`）刪帳號時不會一起刪；不過首次登入還沒發生過、設定檔還沒建立，所以正常情況下根本沒有這個資料夾，不用另外清。
 - 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡（三種算法都對得上）；邏輯以 Python 模擬驗過 10 個情境（正常流程、user 已存在、user 不在群組、沒密碼、登錄寫入失敗、DefaultPassword 缺失且無密碼可補、root 不存在、DefaultPassword 缺失但密碼可補、重跑冪等、自動登入本來就是 user），全部正確；模擬的 log 輸出裡沒有出現密碼。VM 上沒有 PowerShell 與真 Windows，實際建帳號、改自動登入、刪 root、重開機自動登入 user 要等下次真機重灌驗。驗證方法：裝完 `net user` 應只列出 user 和 Administrator（root 不在）；重開機應直接自動登入 user，不會跳回登入畫面；`net localgroup Administrators` 應列出 user。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §25。
+- 補註（§26，2026-12-03）：本節寫死的 `user`／`root` 現在由 stage-1 問到的 RDP／SSH 使用者名稱決定（預設不變），見 §26。
+
+### 26. stage-1 一次問兩個使用者名稱：SSH Username＋RDP Username（RDP 名稱可自訂）（2026-12-03，`reinstall.sh`、`trans.sh`、`tools/create-user-account.ps1`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：阿達 2026-12-03 說要改 stage-1 的 Username 提示，改成一次問兩個：SSH Username（重灌用，預設 root）＋RDP Username（個人用，預設 user，可自訂）。之前 §24／§25 的 RDP 帳號名稱 `user` 是寫死在 `create-user-account.ps1` 裡的，stage-1 問了也沒用；現在問到的名字真的會傳進首次開機自動化。
+- 改了什麼：
+  (a) `reinstall.sh` `prompt_username()`：SSH Username 照原來問（標籤從 `Username:` 改成 `SSH Username:`，預設值不變：Windows 留空用 administrator、其他系統留空用 root）；Windows 才再問 RDP Username（預設 `user`，留空就用 `user`），兩個都用同一套驗證（`assert_username_valid` 改成可帶參數，不帶就驗 `$username`；trans.sh 沒有這個函數，不用同步）。`--username` 照舊；新增 `--rdp-username` 參數（只在 Windows 有效，寫進 `get_long_opts_windows()` 與 usage 的 For Windows Only 一節），給了參數就不問那一項。非 Windows 不問 RDP。`build_extra_cmdline()` 把 `rdp_username` 加進 kernel cmdline（`extra_rdp_username`），trans.sh 本來就通用解析 `extra_*`，不用改解析邏輯。Windows 的安裝資訊也改印兩個名字（SSH Username／RDP Username）。
+  (b) `trans.sh` `modify_windows()` 第 8 步：下載 `create-user-account.ps1` 之後，把兩個名字寫進 C: 根目錄的 `create-user-account.conf`（`SSH_USERNAME=...`／`RDP_USERNAME=...`，RDP 沒填就預設 `user`）。設定檔只有帳號名稱、沒有密碼；跑完留在 C: 根目錄（除錯用，帳號名稱而已）。
+  (c) `tools/create-user-account.ps1`：開頭讀設定檔（沒有、讀不到或名字不合法就用預設 `user`／`root`，跟 §25 之前的行為完全一樣）；名字驗證跟 reinstall.sh 同一套規則（不為空、不是 `none`、不用 `/ \ [ ] : | < > + = ; , ? * % @`）。兩個名字相同時只建一個帳號、不刪（刪了就沒帳號了）；SSH 帳號是內建 Administrator 時不刪（內建帳號刪不掉，也是備援帳號）。其餘流程不變（建 RDP 帳號 → 自動登入改成它 → 刪 SSH 帳號，三重檢查照舊）。
+- 向後相容：舊版流程（沒有設定檔、或 `--username` 只給一個）全部照舊：設定檔缺失就預設 `user`／`root`；RDP 沒問到就預設 `user`。`windows-custom-setup.bat` 不用改（照樣不帶參數呼叫腳本）；`windows.xml` 不用改（RDP 帳號還是首次開機建，不是安裝時建）。`create-user-account.ps1` 跑完照樣自行刪除，log 照舊。
+- 驗證：.sh 用 `bash -n` 過語法、.ps1 維持純 ASCII＋CRLF、括號平衡；提示邏輯與設定檔讀取／防呆邏輯以模擬驗過（預設值、留空、只給 `--username`、只給 `--rdp-username`、兩個名字相同、SSH 是 administrator、設定檔缺失／損壞／名字不合法，全部正確；模擬的 log 輸出裡沒有出現密碼）。VM 上沒有 PowerShell 與真 Windows，實際問兩個名字、建自訂名稱帳號、刪 SSH 帳號、重開機自動登入 RDP 帳號要等下次真機重灌驗。驗證方法：下次重灌時 stage-1 應問 SSH Username 與 RDP Username；裝完 `net user` 應只列出自訂的 RDP 帳號和 Administrator（SSH 帳號已刪）；重開機應直接自動登入 RDP 帳號。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §26。
 
 ## 使用方式
 

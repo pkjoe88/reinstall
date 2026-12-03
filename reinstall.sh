@@ -116,6 +116,7 @@ Usage: $reinstall_____ anolis      7|8|23
                        For Windows Only:
                        [--allow-ping]
                        [--rdp-port    PORT]
+                       [--rdp-username USERNAME]  (Windows personal account; default user)
                        [--os-size-gb  GB]            (Windows OS partition size in GB; the rest becomes the REINSTALL-DATA partition)
                        [--add-driver  INF_OR_DIR]  (only for iso installation)
                        [--no-auto-drivers]         (only for iso installation)
@@ -2848,21 +2849,24 @@ trim() {
 }
 
 assert_username_valid() {
+    # $1 is the name to check; if omitted, check $username (old call sites).
+    # trans.sh does not have this function, so no sync needed there.
+    local name=${1:-$username}
     # https://learn.microsoft.com/windows-hardware/customize/desktop/unattend/microsoft-windows-shell-setup-useraccounts-localaccounts-localaccount-name
     # 不能为 none [ ] / \ : | < > + = ; , ? * % @
 
     # 账号为空
-    if [ -z "$username" ]; then
+    if [ -z "$name" ]; then
         error_and_exit "Username: Can not be empty."
     fi
 
     # 账号为 none
-    if [ "$(to_lower <<<"$username")" = none ]; then
+    if [ "$(to_lower <<<"$name")" = none ]; then
         error_and_exit "Username: Can not be 'none'."
     fi
 
     # 账号包含非法字符
-    if grep -q '[][/\:|<>+=;,?*%@]' <<<"$username"; then
+    if grep -q '[][/\:|<>+=;,?*%@]' <<<"$name"; then
         error_and_exit "Username: Do not use any of the following characters: / \ [ ] : | < > + = ; , ? * % @"
     fi
 }
@@ -2899,16 +2903,36 @@ prompt_username() {
         default_username=root
     fi
 
-    warn false "设置用户名，不填写则使用 $default_username"
-    warn false "Set username, leave blank will use $default_username"
-
-    IFS= read -r -p "Username: " username
-    username="$(printf "%s" "$username" | trim)"
-
+    # SSH 用户名：重灌用的账号（Alpine 安装环境只有 root 能重开机），
+    # 也是 Windows 里建的第一个管理员账号；首次开机时会删掉它。
+    # 只有还没给（--username）时才问；给了就直接用，不再问。
     if [ -z "$username" ]; then
-        username=$default_username
+        warn false "设置用户名，不填写则使用 $default_username"
+        warn false "Set username, leave blank will use $default_username"
+
+        IFS= read -r -p "SSH Username: " username
+        username="$(printf "%s" "$username" | trim)"
+
+        if [ -z "$username" ]; then
+            username=$default_username
+        fi
+        assert_username_valid "$username"
     fi
-    assert_username_valid
+
+    # RDP 用户名：Windows 里个人用的账号（首次开机时建立，见 CHANGES.md
+    # 第 26 节）。只有 Windows 才问；其他系统没有 RDP 账号的概念。
+    # 只有还没给（--rdp-username）时才问；给了就直接用，不再问。
+    if [ "$distro" = windows ] && [ -z "$rdp_username" ]; then
+        warn false "设置 RDP 用户名，不填写则使用 user"
+        warn false "Set RDP username, leave blank will use user"
+
+        IFS= read -r -p "RDP Username: " rdp_username
+        rdp_username="$(printf "%s" "$rdp_username" | trim)"
+        if [ -z "$rdp_username" ]; then
+            rdp_username=user
+        fi
+        assert_username_valid "$rdp_username"
+    fi
 }
 
 prompt_password() {
@@ -3852,7 +3876,7 @@ build_extra_cmdline() {
     for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel main_disk os_size_gb \
         force_old_windows_setup no_auto_drivers no_lockout_threshold \
         elts deb_mirror \
-        username ssh_port rdp_port web_port web_path allow_ping; do
+        username rdp_username ssh_port rdp_port web_port web_path allow_ping; do
         value=${!key}
         if [ -n "$value" ]; then
             is_need_quote "$value" &&
@@ -5276,6 +5300,7 @@ bit:
 iso:
 user:|username:
 passwd:|password:
+rdp-username:
 rdp-port:
 ssh-port:
 web-port:|http-port:
@@ -5555,6 +5580,12 @@ while true; do
         assert_username_valid
         shift 2
         ;;
+    --rdp-username)
+        [ -n "$2" ] || error_and_exit "Need value for $1"
+        rdp_username="$(printf "%s" "$2" | trim)"
+        assert_username_valid "$rdp_username"
+        shift 2
+        ;;
     --passwd | --password)
         [ -n "$2" ] || error_and_exit "Need value for $1"
         password=$2
@@ -5760,9 +5791,13 @@ verify_os_args
 # 用户名密码
 if ! { is_netboot_xyz || [ "$distro" = talos ]; }; then
     need_prompt_username=false
+    need_prompt_rdp_username=false
     need_prompt_password=false
     if [ -z "$username" ]; then
         need_prompt_username=true
+    fi
+    if [ "$distro" = windows ] && [ -z "$rdp_username" ]; then
+        need_prompt_rdp_username=true
     fi
     if [ -z "$password" ] && [ -z "$ssh_keys" ]; then
         need_prompt_password=true
@@ -5777,7 +5812,7 @@ if ! { is_netboot_xyz || [ "$distro" = talos ]; }; then
     fi
 
     # 用户名
-    if $need_prompt_username; then
+    if $need_prompt_username || $need_prompt_rdp_username; then
         prompt_username
     fi
 
@@ -6133,10 +6168,11 @@ elif [ "$distro" = fnos ]; then
 
 elif [ "$distro" = windows ]; then
     if is_administrator_username "$username"; then
-        echo "Username: $username (Might vary on Windows, depends on system language)"
+        echo "SSH Username: $username (Might vary on Windows, depends on system language)"
     else
-        echo "Username: $username"
+        echo "SSH Username: $username"
     fi
+    echo "RDP Username: $rdp_username"
     echo "Password: $password"
     echo "RDP Port: $rdp_port"
     echo "SSH Port: $ssh_port (During installation only)"
