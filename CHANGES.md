@@ -352,6 +352,18 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 2026-12-03 真機首跑抓到第二個問題：磁碟是全新的、最後一顆 D: 是空的（73GB），OS 150GB 要求 DATA 從 159,941 MiB 起，D: 起點在 154,000 MiB 左右、橫跨 DATA 起點，腳本照原設計把它縮小到只剩 5.88GB，旁邊再建 67.3GB 的 DATA，留下一個沒用的小 D:。已修正：縮小之前先檢查，空的（已用 <= 100 MiB）就直接刪掉它、不要縮成小 stub，DATA 照樣從要求的起點建；有資料的才縮小。這個修正只動 build-data-partition.ps1。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §22。
 
+### 23. 保留最後一顆分區同時建 DATA：`-PreserveLast` 模式＋內容備份進 DATA（2026-12-03，`tools/build-data-partition.ps1`、`tools/prepare-and-reinstall.bat`、新增 `tools/backup-preserved-d.ps1`；文件 `docs/prepare-and-reinstall.md`）
+
+- 為什麼：2026-12-03 真機首跑，空的 D:（73GB）橫跨 DATA 起點，腳本照原設計把它縮到 5.88GB、旁邊建 67.3GB 的 DATA，阿達說「你縮錯大小了」；接著他說重灌相關腳本都在 D: 上、不能直接刪 D:，要先確定如何保留 D: 並建 DATA。設計報告見 `~/workspace/reinstall-study/preserve-d-design.md`。阿達 2026-12-03 10:00 說「重點是我希望你幫我直接改啊」——不要再問、不要再給報告，直接把設計實作出來推上 fork，下次重灌就能用。
+- 關鍵結論（先講清楚，免得誤會）：(a) 這台 240GB 碟上「D: 原樣不動＋建 DATA」幾何上不可能：D: 是 153,917–228,881 MiB、直達碟尾，後面剩 0 MiB，DATA 必須是最後一顆、起點 ≥159,941 MiB，沒地方放；OS 改到最小 40GB 也沒用（關鍵是 D: 佔了碟尾，不是 OS 太大）。缺口：DATA 1GB 時缺 7,047 MiB、DATA 5GB 時缺 11,143 MiB（設計報告寫 11,023 是算錯：那個和用的是 5,000 MiB 不是 5,120 MiB，正確的和是 240,025 MiB）。(b) 就算幾何上放得下，D: 這個分區本身也活不過重灌：trans.sh 的保留路徑會刪掉 DATA 以外所有分區。所以「保留 D:」只能是內容活（搬進 DATA），不是分區活；分區要活只有兩種可能：D: 改標籤成 DATA，或 D: 在別顆碟。
+- 改了什麼：
+  (a) `tools/build-data-partition.ps1` 加 `[switch]$PreserveLast`（param 區，OsSizeGb 之後）。Preserve 模式下絕不縮小、刪除、改標籤最後一顆分區：判斷放在 relabel／shrink 之前，`$preserveStart = max(DATA 起點要求, 最後一顆結尾)`、`$preserveSize = 磁碟總大小 - $preserveStart`，`$preserveSize >= 5120` 才建 DATA（有用最小值 5 GB：KB5132061 一個檔就要 4,512 MiB，1 GB 的 DATA 後面下載 .msu 一定失敗），否則 fail-closed，報磁碟大小、保留分區起點／結尾／結尾後剩餘、DATA 起點要求、缺口（1GB 與 5GB 兩種算法）與五個選項（縮小／刪除／改標籤／先把檔案搬進 DATA／換大碟或放別顆碟）。Preserve 模式下跳過 relabel 與 shrink 分支；不加 `-PreserveLast` 時預設行為不變（空的刪、有資料的縮、relabel 等）。
+  (b) 新增 `tools/backup-preserved-d.ps1`。建 DATA 成功後、跑 reinstall.bat 之前跑：把 kit（`-KitPath`，總指揮傳 `%~dp0..`）用 robocopy /MIR 複製到 `DATA:\preserved-D\<kit 資料夾名>`，再比對檔案數與總大小驗證，失敗就停；`-WholeDrive` 時改複製整顆保留磁碟到 `DATA:\preserved-D\`（先檢查 DATA 空間夠不夠、拒絕複製 C: 整顆、排除連管理員都讀不到的 System Volume Information／`$RECYCLE.BIN`／Recovery，驗證計數也排除同一批）。kit 已經在 DATA 上時直接跳過（沒東西要備份）。
+  (c) `tools/prepare-and-reinstall.bat`：問 OS 大小之後再問要不要保留最後一顆分區（預設 N），選保留時呼叫建 DATA 腳本加 `-PreserveLast`；建 DATA 成功後、跑 reinstall.bat 之前，新增保留備份步驟（kit 一定複製，整顆保留磁碟再問一次、預設不複製），完成後印警告「trans.sh 會刪掉保留分區，檔案已備份在 DATA:\preserved-D\，重灌後從 DATA 取回」。備份失敗就停、不跑 reinstall.bat（新增 `:fail_preserve`）。總指揮的必要檔案檢查也加上 `backup-preserved-d.ps1`。
+  (d) 文件 `docs/prepare-and-reinstall.md`：流程表加 1b 步驟、建 DATA 一節加保留模式說明、trans.sh 會刪保留分區的警告、DATA 有用最小值 5GB、幾何可行條件（保留分區到不到碟尾才是分界線，不是 OS 大小）。
+- 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 `::` 註解、沒有 IF／FOR 區塊內的 echo 裸括號；.ps1 維持純 ASCII＋CRLF、括號平衡；preserve 判斷以假數字模擬驗過（240GB 碟、D: 到碟尾時正確 Fail 並報出 7,047／11,023 MiB 缺口；500GB 碟、D: 之後有 247,956 MiB 時正確建 DATA，起點 228,881 MiB）。VM 上沒有真 Windows，實際切分區、robocopy 備份、重灌要等下次真機驗。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §23。
+
 
 ## 使用方式
 

@@ -4,6 +4,9 @@ REM One-click prepare and reinstall for Windows 11 IoT Enterprise LTSC 2024.
 REM Run this file as Administrator on the target machine. It runs the
 REM preparation steps in order, then starts reinstall.bat automatically:
 REM   Step 1. Build the REINSTALL-DATA partition
+REM   Step 1b. (preserve mode only) Copy the preserved partition
+REM   contents into DATA, because trans.sh deletes every non-DATA
+REM   partition during the reinstall
 REM   Step 2. Back up the NIC drivers into DATA
 REM   Step 3. Download KB5132061 into DATA\updates
 REM   Step 4. Generate a fresh ISO download link
@@ -18,6 +21,13 @@ REM script saves the zip into DATA only when DATA already exists; without
 REM DATA it falls back to a GitHub upload, which needs gh login and is not
 REM the local flow this script is for. So the build order is DATA, backup,
 REM updates, ISO link, reinstall, even though the user lists backup first.
+REM
+REM Preserve note: if the user asks to keep the last partition, Step 1
+REM passes -PreserveLast to build-data-partition.ps1, which never shrinks,
+REM deletes, or relabels it and only builds DATA in the free space after
+REM it. Step 1b then copies the kit (and, if asked, the whole preserved
+REM drive) into DATA:\preserved-D\, because trans.sh deletes the preserved
+REM partition itself during the reinstall; only the files in DATA survive.
 REM
 REM This file is UTF-8 with BOM and CRLF endings. Commands are pure ASCII.
 REM Chinese appears only in REM comments and prompt strings.
@@ -50,6 +60,7 @@ call :log "Running as Administrator."
 
 REM --- required files check ---
 if not exist "%TOOLS_DIR%build-data-partition.ps1" goto :missing_files
+if not exist "%TOOLS_DIR%backup-preserved-d.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%backup-nic-driver.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-updates.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%get-iso-link.ps1" goto :missing_files
@@ -78,11 +89,55 @@ call :log "Invalid OS size. Enter a number, minimum 40."
 goto :ask_os_size
 :os_size_ok
 
+REM --- ask whether to preserve the last partition ---
+:ask_preserve
+set "PRESERVE_ANSWER="
+set /p "PRESERVE_ANSWER=Keep the last partition as it is and build DATA after it? (Y/N, default N): "
+if "%PRESERVE_ANSWER%"=="" set "PRESERVE_ANSWER=N"
+if /i "%PRESERVE_ANSWER%"=="Y" goto :preserve_yes
+if /i "%PRESERVE_ANSWER%"=="N" goto :preserve_no
+call :log "Please answer Y or N."
+goto :ask_preserve
+:preserve_yes
+set "PRESERVE_FLAG=-PreserveLast"
+call :log "Preserve mode: the last partition will not be shrunk, deleted, or relabelled."
+goto :preserve_done
+:preserve_no
+set "PRESERVE_FLAG="
+:preserve_done
+
 REM --- Step 1: build DATA ---
 call :log "[1/4] Building the REINSTALL-DATA partition..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% %PRESERVE_FLAG%
 if errorlevel 1 goto :fail_data
 call :log "[1/4] REINSTALL-DATA partition is ready."
+
+REM --- Preserve backup (only when -PreserveLast was used) ---
+REM DATA now exists, so the preserved contents can be copied into it.
+REM This must run before reinstall.bat: trans.sh deletes the preserved
+REM partition during the reinstall, so only files in DATA survive.
+if "%PRESERVE_FLAG%"=="" goto :skip_preserve_backup
+call :log "[preserve] Backing up the preserved partition contents into DATA..."
+:ask_whole_drive
+set "WHOLE_ANSWER="
+set /p "WHOLE_ANSWER=Also copy the whole preserved drive into DATA? (Y/N, default N): "
+if "%WHOLE_ANSWER%"=="" set "WHOLE_ANSWER=N"
+if /i "%WHOLE_ANSWER%"=="Y" goto :whole_drive_yes
+if /i "%WHOLE_ANSWER%"=="N" goto :whole_drive_no
+call :log "Please answer Y or N."
+goto :ask_whole_drive
+:whole_drive_yes
+set "WHOLE_FLAG=-WholeDrive"
+goto :whole_drive_done
+:whole_drive_no
+set "WHOLE_FLAG="
+:whole_drive_done
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%backup-preserved-d.ps1" -KitPath "%~dp0.." %WHOLE_FLAG%
+if errorlevel 1 goto :fail_preserve
+call :log "[preserve] Preserved contents are backed up in DATA:\preserved-D\."
+call :log "[preserve] WARNING: trans.sh deletes every non-DATA partition during the reinstall."
+call :log "[preserve] WARNING: The preserved partition itself will be gone. Take its files back from DATA after the reinstall."
+:skip_preserve_backup
 
 REM --- Step 2: driver backup ---
 call :log "[2/4] Backing up the NIC drivers into DATA..."
@@ -110,6 +165,7 @@ call :log "[4/4] Fresh ISO link generated."
 REM --- summary and confirmation ---
 call :log "All preparation steps are done."
 call :log "OS size: %OS_SIZE% GB"
+if not "%PRESERVE_FLAG%"=="" call :log "Preserve mode: the last partition contents are backed up in DATA:\preserved-D\."
 call :log "ISO link: fresh link, valid about 6 hours."
 call :log "Next: reinstall.bat will ask for the root account password, then reboot into the installer."
 call :log "Press Ctrl+C now to abort, or wait 10 seconds to start the reinstall."
@@ -129,11 +185,16 @@ exit /b 1
 
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
-call :log "[FAIL] Needed: build-data-partition.ps1, backup-nic-driver.ps1, download-updates.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, get-iso-link.ps1, and ..\reinstall.bat."
 exit /b 1
 
 :fail_data
 call :log "[FAIL] Step 1 failed: could not build the REINSTALL-DATA partition."
+call :log "[FAIL] See the log file for details. The reinstall was NOT started."
+exit /b 1
+
+:fail_preserve
+call :log "[FAIL] Preserve backup failed: the preserved partition contents were not copied into DATA."
 call :log "[FAIL] See the log file for details. The reinstall was NOT started."
 exit /b 1
 

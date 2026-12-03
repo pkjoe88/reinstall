@@ -34,6 +34,14 @@
 #      - Then it creates a new NTFS partition from the DATA start to the
 #        end of the disk, labels it REINSTALL-DATA, and assigns a drive
 #        letter.
+#      - With -PreserveLast, the last partition is never shrunk, deleted,
+#        or relabelled. DATA is only created in the unallocated space
+#        after the last partition, and only when at least 5 GB fits there
+#        (the KB5132061 .msu alone needs 4,512 MiB, so a 1 GB DATA would
+#        fail at the download step). Otherwise the script stops with the
+#        numbers and the options. The default (no switch) keeps the old
+#        behaviour: relabel an empty partition, delete an empty one
+#        instead of shrinking it to a stub, shrink one that holds data.
 #   5. Verifies the result (label, NTFS, drive letter, last partition)
 #      and prints the DATA drive letter.
 #
@@ -44,10 +52,18 @@
 #     system partition sits after the last data volume, this script stops
 #     instead of deleting it; remove it manually first.
 #   - The disk must be big enough: DATA start + 1 GB minimum for DATA.
+#   - With -PreserveLast, DATA needs 5 GB of unallocated space after the
+#     last partition (not just the 1 GB minimum), because the .msu
+#     download that follows needs the room.
 #   - The last partition must have enough free space to shrink. If it
 #     does not, free space first (or delete a data partition manually).
 #   - This script never deletes a partition that holds data, except by
 #     shrinking it. It never touches EFI, MSR, or recovery partitions.
+#   - Preserving a partition here only keeps it until the reinstall:
+#     trans.sh deletes every non-DATA partition on the system disk when
+#     it installs. To keep the files, copy them into DATA first (the
+#     prepare-and-reinstall.bat orchestrator does this for the kit when
+#     preserve mode is on).
 #
 # Exit codes: 0 = DATA partition is ready (created or already valid);
 # 1 = failed (the message says what to do next).
@@ -56,13 +72,15 @@
 param(
     [Parameter(Mandatory = $true)]
     [int]$OsSizeGb,
-    [int]$InstallerMiB = 5300
+    [int]$InstallerMiB = 5300,
+    [switch]$PreserveLast
 )
 
 $ErrorActionPreference = "Stop"
 
 $DataLabel = "REINSTALL-DATA"
 $DataMinMiB = 1024
+$PreserveDataMinMiB = 5120
 
 function Write-Log {
     param([string]$Message)
@@ -143,15 +161,50 @@ try {
         Fail ("The last partition on the disk (number {0}) has no drive letter (system or recovery partition). This script does not delete system partitions. Remove it manually first, or create DATA in Disk Management." -f $last.PartitionNumber)
     }
 
-    # If the last partition already starts at or after the required DATA
-    # start, it sits entirely inside the DATA region. Shrinking it to end
-    # at the DATA start would be a negative size, so that path is wrong.
-    # Instead, relabel it as REINSTALL-DATA (non-destructive, the files
-    # stay). This is the manual step the user did on 2026-12-02 (whole
-    # D: relabelled as REINSTALL-DATA). Only relabel when it is empty;
-    # if it holds data, stop and let the user decide (delete it, or
-    # relabel it by hand) instead of silently keeping old files in DATA.
-    if ($lastStartMiB -ge $dataStartMiB) {
+    $targetOffsetMiB = $dataStartMiB
+    if ($PreserveLast) {
+        # Preserve mode: never shrink, delete, or relabel the last
+        # partition. DATA is only created in the unallocated space after
+        # it, and only when at least 5 GB fits there (the KB5132061 .msu
+        # alone needs 4,512 MiB, so a 1 GB DATA would fail at the
+        # download step). Otherwise stop with the numbers and the
+        # options. Note: preserving a partition here only keeps it
+        # until the reinstall starts; trans.sh deletes every non-DATA
+        # partition on the system disk. To keep the files, copy them
+        # into DATA first (prepare-and-reinstall.bat does this for
+        # the kit when preserve mode is on).
+        Write-Host "[5/6] Preserve mode: the last partition will not be shrunk, deleted, or relabelled."
+        $preserveStartMiB = [Math]::Max($dataStartMiB, $lastEndMiB)
+        $preserveSizeMiB = $diskTotalMiB - $preserveStartMiB
+        if ($preserveSizeMiB -lt $PreserveDataMinMiB) {
+            $freeAfterLastMiB = $diskTotalMiB - $lastEndMiB
+            $lastSizeGiB = [math]::Round(($lastEndMiB - $lastStartMiB) / 1024, 1)
+            $layoutShortfall5MiB = ($baseMiB + $osMiB + $InstallerMiB + ($lastEndMiB - $lastStartMiB) + $PreserveDataMinMiB) - $diskTotalMiB
+            $layoutShortfall1MiB = ($baseMiB + $osMiB + $InstallerMiB + ($lastEndMiB - $lastStartMiB) + $DataMinMiB) - $diskTotalMiB
+            $shortfallLine = if ($layoutShortfall1MiB -gt 0) {
+                ("Shortfall: {0} MiB for DATA (1 GB minimum), {1} MiB for DATA (5 GB, enough for the KB5132061 .msu)." -f $layoutShortfall1MiB, $layoutShortfall5MiB)
+            } else {
+                ("Space for DATA after {0}: is {1} MiB: not enough for a 5 GB DATA (enough for the KB5132061 .msu), short by {2} MiB." -f $last.DriveLetter, $preserveSizeMiB, ($PreserveDataMinMiB - $preserveSizeMiB))
+            }
+            $relabelMaxOsGb = [math]::Floor(($lastStartMiB - $baseMiB - $InstallerMiB) / 1024)
+            $relabelLine = if ($relabelMaxOsGb -ge 40) {
+                ("(c) Relabel {0}: as REINSTALL-DATA (Set-Volume -DriveLetter {0} -NewFileSystemLabel REINSTALL-DATA), but OS must be {1} GB or smaller for {0}: (starts at {2} MiB) to be a valid DATA start." -f $last.DriveLetter, $relabelMaxOsGb, $lastStartMiB)
+            } else {
+                ("(c) Relabel {0}: as REINSTALL-DATA cannot work on this disk: even the smallest OS (40 GB) needs DATA to start at {1} MiB, but {0}: starts at {2} MiB." -f $last.DriveLetter, ($baseMiB + (40 * 1024) + $InstallerMiB), $lastStartMiB)
+            }
+            Fail ("Cannot preserve {0}: and create DATA on this disk. Disk: {1} MiB total. {0}: (last partition) starts at {2} MiB, ends at {3} MiB ({4} GiB), {5} MiB free after it. DATA must start at or after {6} MiB (OS {7} GB + installer {8} MiB) and be the last partition. With {0}: kept as it is, DATA could only start at {9} MiB, leaving {10} MiB for DATA (need 5,120 MiB for a useful DATA). {11} Options: (a) Shrink {0}: (run without -PreserveLast, or shrink it by hand in Disk Management) so DATA fits after it. (b) Delete {0}: (move its files to DATA or another disk first). {12} (d) Copy the files on {0}: into DATA first, then let the reinstall delete {0}: (trans.sh deletes every non-DATA partition). This preserves the files, not the {0}: partition itself. (e) Use a larger disk, or keep {0}: on a different physical disk." -f $last.DriveLetter, $diskTotalMiB, $lastStartMiB, $lastEndMiB, $lastSizeGiB, $freeAfterLastMiB, $dataStartMiB, $OsSizeGb, $InstallerMiB, $preserveStartMiB, $preserveSizeMiB, $shortfallLine, $relabelLine)
+        }
+        Write-Host ("      {0}: stays as it is (starts {1} MiB, ends {2} MiB). DATA will be created from {3} MiB ({4} MiB)." -f $last.DriveLetter, $lastStartMiB, $lastEndMiB, $preserveStartMiB, $preserveSizeMiB)
+        $targetOffsetMiB = $preserveStartMiB
+    } elseif ($lastStartMiB -ge $dataStartMiB) {
+        # If the last partition already starts at or after the required DATA
+        # start, it sits entirely inside the DATA region. Shrinking it to end
+        # at the DATA start would be a negative size, so that path is wrong.
+        # Instead, relabel it as REINSTALL-DATA (non-destructive, the files
+        # stay). This is the manual step the user did on 2026-12-02 (whole
+        # D: relabelled as REINSTALL-DATA). Only relabel when it is empty;
+        # if it holds data, stop and let the user decide (delete it, or
+        # relabel it by hand) instead of silently keeping old files in DATA.
         Write-Host ("[5/6] The last partition ({0}:) already starts at {1} MiB, inside the DATA region. Checking whether it is empty..." -f $last.DriveLetter, $lastStartMiB)
         $vol = Get-Volume -DriveLetter $last.DriveLetter -ErrorAction Stop
         $usedMiB = Get-MiB ($vol.Size - $vol.SizeRemaining)
@@ -169,10 +222,7 @@ try {
         Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2} (relabelled, was empty)." -f $checkVol.DriveLetter, $lastStartMiB, $disk.Number)
         Write-Host "  Driver backup and .msu download will use this partition."
         exit 0
-    }
-
-    $targetOffsetMiB = $dataStartMiB
-    if ($lastEndMiB -gt $dataStartMiB) {
+    } elseif ($lastEndMiB -gt $dataStartMiB) {
         $vol = Get-Volume -DriveLetter $last.DriveLetter -ErrorAction Stop
         $usedBytes = $vol.Size - $vol.SizeRemaining
         $usedMiB = Get-MiB $usedBytes

@@ -21,7 +21,8 @@ tools\prepare-and-reinstall.bat
 
 執行時會先問 OS 大小（GB，預設 140、最小 40），按 Enter 就用預設值，
 或輸入一個數字。這個值一路用到底：建 DATA 的起點計算、傳給
-`reinstall.bat` 的 `--os-size-gb`。
+`reinstall.bat` 的 `--os-size-gb`。接著會問要不要保留最後一顆分區
+（預設不保留；選保留時建 DATA 用 `-PreserveLast` 模式，見下節）。
 
 ## 流程（五步，失敗就停）
 
@@ -32,6 +33,7 @@ tools\prepare-and-reinstall.bat
 | 步驟 | 做什麼 | 失敗時 |
 |---|---|---|
 | 1. 建 DATA | `tools/build-data-partition.ps1`：確保 REINSTALL-DATA 分區存在且是最後一顆分區（見下節） | 停下來，報錯說明原因，不繼續 |
+| 1b. 備份保留分區（preserve 模式才有） | `tools/backup-preserved-d.ps1`：把保留分區上的 kit（或整顆保留磁碟，問過使用者才做）複製進 DATA 槽的 `preserved-D\`，比對檔案數與總大小驗證 | 停下來，不繼續 |
 | 2. 備份驅動 | `tools/backup-nic-driver.ps1`：把使用中的網卡驅動匯出成 `intel-nic-driver.zip`，存進 DATA 槽 | 停下來，不繼續 |
 | 3. 下載 .msu | `tools/download-updates.ps1`：把 KB5132061 下載並驗 SHA，放進 DATA 槽的 `updates\`。已有正確 SHA 的檔案就跳過不重抓 | 停下來，不繼續 |
 | 4. 現生 ISO 連結 | `tools/get-iso-link.ps1`：呼叫 ntriver API 拿一個新的 tempdelivery 直連 | 停下來，不繼續 |
@@ -71,6 +73,29 @@ trans.sh 在安裝環境會用實際 ISO 大小再算一次，這裡的估計只
   最後一顆分區已結束在 DATA 起點之前時，直接用後面的未配置空間
   建 DATA。建好後驗證 label、NTFS、磁碟代號、是最後一顆分區。
 
+### 保留模式（`-PreserveLast`）
+
+總指揮問 OS 大小之後會再問要不要保留最後一顆分區（預設不保留）。
+選保留時，`build-data-partition.ps1` 會加 `-PreserveLast`：絕不縮小、
+不刪除、不改標籤最後一顆分區，只在它之後的未配置空間建 DATA，
+而且要至少 5 GB 才建（KB5132061 一個檔就要 4,512 MiB，1 GB 的 DATA
+後面下載 .msu 一定失敗，不如一開始就擋下來）。空間不夠就直接停下來
+報數字（磁碟大小、保留分區起點／結尾、DATA 起點要求、缺口）與選項，
+不硬做。
+
+**保留分區本身活不過重灌。** trans.sh 在安裝時會刪掉系統碟上 DATA
+以外所有分區，所以就算建 DATA 時一動都沒動它，重灌後它還是不在。
+能活過重灌的只有放進 DATA 的檔案：總指揮在建好 DATA 之後、跑
+reinstall.bat 之前，會把保留分區上的 kit 複製進 `DATA:\preserved-D\`
+（比對檔案數與總大小驗證，失敗就停）；整顆保留磁碟要不要一起複製
+會再問一次（預設不複製，因為可能很大）。重灌後從 DATA 把檔案取回。
+
+幾何上放不放得下，跟 OS 大小無關、跟「保留分區到不到碟尾」有關：
+保留分區直達碟尾（後面 0 MiB）時，再小的 OS 也建不出 DATA（這台
+240GB 碟、OS 150GB、D: 73GB 就是這個情況：缺 6.9GB 才放得下 1GB
+的 DATA、缺 10.9GB 才放得下 5GB 的 DATA）。保留分區之後有未配置
+空間、且夠 5GB 時才建得起來。
+
 以下情況明確停下來報錯、絕不硬做：
 
 - DATA 在別顆磁碟（重灌只保留系統碟上的 DATA）。
@@ -85,6 +110,8 @@ trans.sh 在安裝環境會用實際 ISO 大小再算一次，這裡的估計只
   -DriveLetter D -NewFileSystemLabel REINSTALL-DATA`），再重跑。
 - 最後一顆分區縮不動（可用空間不夠，或有不可移動檔案擋住）：請先清
   出空間，或停用休眠／分頁檔再試，或用磁碟管理手動建 DATA。
+- 保留模式下保留分區之後的未配置空間不夠 5 GB：請縮小或刪掉保留分區、
+  改小 OS 大小、或把保留分區改標籤成 REINSTALL-DATA（見上節）。
 
 這個腳本絕不刪除有資料的分區（空的才刪，縮小也只縮有資料的），絕不碰 EFI、MSR、還原分區。
 
@@ -116,12 +143,15 @@ https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterp
 - KB5043080 不再下載：2026-12-02 實機驗證 KB5132061 可直接裝在
   26100.1742 上，不需要先裝 KB5043080。`tools/download-updates.ps1`
   已改成只下載 KB5132061。
+- 保留模式只保檔案、不保分區：trans.sh 在重灌時一定會刪掉保留分區，
+  它的檔案已備份在 `DATA:\preserved-D\`，重灌後從 DATA 取回。
 
 ## 測試狀況
 
 - `.bat` 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 `::` 註解、
   沒有 IF／FOR 區塊內的 echo 裸括號（2026-12-01 v8 的教訓，逐行檢查過）。
 - `.ps1` 維持純 ASCII＋CRLF、括號平衡。
+- 保留模式（`-PreserveLast`）的判斷以假數字模擬驗過：240GB 碟、D: 到碟尾時正確停下來報數字；500GB 碟、D: 之後有空間時正確建 DATA。真機切分區要等下次重灌驗。
 - `.bat` 的流程以靜態檢查驗過（每步的呼叫、參數、失敗停下邏輯）。
 - VM 上沒有真 Windows，diskpart／Resize-Partition 實際切分區、
   reinstall.bat 實際跑要等下次真機驗。
