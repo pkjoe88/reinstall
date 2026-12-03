@@ -377,6 +377,19 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 注意：這次正在跑的重灌（2026-12-03，stage-1 剛輸入 root）也可能吃到新版——trans.sh 下載首次開機腳本是在安裝環境裡、stage-1 之後；推得夠快就吃得到，吃不到也沒關係（下次重灌一定吃得到，帳號手動建即可）。
 - 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡；解碼邏輯以假 Unattend.xml 模擬驗過（AutoLogon／LocalAccount／AdministratorPassword 三種 Value、密碼本身以 Password 結尾、Value 缺失、base64 損壞，全部正確；模擬的 log 輸出裡沒有出現密碼）。VM 上沒有 PowerShell 與真 Windows，實際建立帳號、加群組、首次登入要等下次真機重灌驗。驗證方法：裝完登入畫面應有 `user` 帳號可選，用 root 的密碼能登入；`net localgroup Administrators` 應列出 `user`。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §24。
+- 補註（§25，2026-12-03）：本節寫的「登入畫面除了 root 還有 user」已被 §25 取代——首次開機改完自動登入、刪掉 root 後，登入畫面只剩 user（自動登入）與 Administrator 可選，root 不在了。
+
+### 25. 首次開機刪掉 root、自動登入改成 user：Windows 只留 user＋Administrator 兩個帳號（2026-12-03，`tools/create-user-account.ps1`、`windows-custom-setup.bat`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：stage-1 一定要輸入 root（Alpine 安裝環境只有 root 能重開機），但 Windows 建成之後 SSH 就沒用了，root 留著礙眼又多餘。阿達 2026-12-03 說 Windows 裡只留 2 個帳號：user（RDP／日常用）＋Administrator（內建，不動，當備援）。所以首次開機建好 user 之後，把自動登入改成 user、再把 root 刪掉。
+- 改了什麼（都在 `tools/create-user-account.ps1`，`windows-custom-setup.bat` 只改註解、呼叫不變；`trans.sh` 不用改，第 8 步本來就下載這支腳本）：
+  (a) 順序：建 user → 改自動登入成 user → 刪 root。建 user 的邏輯跟 §24 相同（Unattend.xml 解密碼、New-LocalUser＋SecureString、加進 Administrators 群組），但改成旗標式流程：user 已存在時不再直接 return，而是繼續往下走改自動登入、刪 root（否則重跑一次就什麼都不做）。
+  (b) 改自動登入：寫 Winlogon 機碼 `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon` 的 `DefaultUserName`＝`user`（REG_SZ），`DefaultPassword` 不動（user 的密碼跟 root 相同，setup 寫進去的值直接沿用；只有缺了才從 Unattend.xml 解出來補寫），`AutoAdminLogon`＝`1`（REG_SZ）。寫完讀回驗證：DefaultUserName 必須是 `user`、DefaultPassword 必須存在，否則不刪 root。DefaultDomainName 不動（本機帳號預設就是本機網域）。
+  (c) 刪 root：`Remove-LocalUser -Name root`，刪完驗證帳號已不存在。刪之前三重檢查：user 存在且在 Administrators 群組裡、自動登入已驗證改成 user、刪之前最後再驗一次 user 還在群組裡。任一項不通過就不刪、只寫 log（寧可多一個帳號，也不要把自己鎖在外面）。root 不存在時直接跳過（例如安裝時帳號就是 user）。Administrator 帳號完全不動（重灌腳本怎麼設它就保持那樣）。
+- 失敗處理：建 user 失敗、改自動登入失敗、刪 root 失敗，全部只寫 log、不擋後面流程（語言／FoD／更新／驅動照跑），結束碼永遠 0。Log 跟 §24 同一個檔案 `C:\first-boot-automation\create-user-account.log`。密碼絕不寫 log、不印螢幕（log 行已逐行檢查過，沒有任何一行引用密碼變數）。
+- 注意：root 的使用者設定檔資料夾（`C:\Users\root`）刪帳號時不會一起刪；不過首次登入還沒發生過、設定檔還沒建立，所以正常情況下根本沒有這個資料夾，不用另外清。
+- 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡（三種算法都對得上）；邏輯以 Python 模擬驗過 10 個情境（正常流程、user 已存在、user 不在群組、沒密碼、登錄寫入失敗、DefaultPassword 缺失且無密碼可補、root 不存在、DefaultPassword 缺失但密碼可補、重跑冪等、自動登入本來就是 user），全部正確；模擬的 log 輸出裡沒有出現密碼。VM 上沒有 PowerShell 與真 Windows，實際建帳號、改自動登入、刪 root、重開機自動登入 user 要等下次真機重灌驗。驗證方法：裝完 `net user` 應只列出 user 和 Administrator（root 不在）；重開機應直接自動登入 user，不會跳回登入畫面；`net localgroup Administrators` 應列出 user。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §25。
 
 ## 使用方式
 

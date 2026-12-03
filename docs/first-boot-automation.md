@@ -45,13 +45,19 @@ RunOnce、下次登入再試（最多 5 次）。
   繼承）與關閉 Windows Defender 防火牆（三個設定檔全關，阿達
   2026-12-02 指定；只關防火牆，不關 Defender 防毒）。
 - `windows-custom-setup.bat` 開頭還會建立 `user` 帳號（阿達
-  2026-12-03 指定：個人用帳號叫 `user`，RDP／日常用；root 給 SSH
-  用，不直接用 Administrator 登入）。呼叫
+  2026-12-03 指定：個人用帳號叫 `user`，RDP／日常用）。呼叫
   `tools/create-user-account.ps1`，從
   `C:\Windows\Panther\Unattend.xml` 讀 root 的密碼（base64 解
   開、去掉尾端 `Password` 後綴），用同一個密碼建 `user` 並加進
-  Administrators 群組。帳號已存在就跳過；失敗只寫 log、不擋後面
-  流程。密碼不寫 log、不印螢幕。
+  Administrators 群組。建好之後把 Winlogon 自動登入改成 `user`
+ （`DefaultUserName`＝`user`，`DefaultPassword` 不動、
+  `AutoAdminLogon`＝1，寫完讀回驗證），再把 `root` 刪掉——
+  root 只在重灌時需要（Alpine 重開機），Windows 建成之後 SSH
+  就沒用了；最後只剩 `user`＋Administrator 兩個帳號。刪 root
+  之前先驗過 user 在 Administrators 群組裡、自動登入已改成
+  user，任一項不通過就不刪（寧可多一個帳號，也不要鎖住自己）。
+  帳號已存在就跳過不重建；失敗只寫 log、不擋後面流程。密碼不
+  寫 log、不印螢幕。
 - `first-boot-setup.ps1` 是狀態機：進度寫在
   `C:\first-boot-automation\state.txt`（`階段|次數`），重開後由
   排程工作 `FirstBootAutomation`（SYSTEM，開機觸發）接著跑；每
@@ -98,11 +104,12 @@ RunOnce、下次登入再試（最多 5 次）。
   也沒關係，但更新那次重開會把你登出。
 - 第一次看到的桌面可能是英文的：登入時 RunOnce 會把顯示語言設
   成繁中，**登出再登入一次（或重開）就是繁中桌面**。
-- 第一次登入的桌面就有 5 個圖示（本機、root 的使用者文件、網路、
+- 第一次登入的桌面就有 5 個圖示（本機、user 的使用者文件、網路、
   資源回收筒、控制台）；防火牆已關（控制台 → Windows Defender
   防火牆 → 自訂設定可驗，或跑 `netsh advfirewall show allprofiles state`）。
-- 登入畫面除了 root 還有 `user` 帳號可選，密碼跟 root 相同；用
-  `user` 登入就是繁中桌面（首次登入 RunOnce 會設顯示語言），
+- 登入畫面只有 `user`（自動登入，不用選）與 Administrator 可選，
+  `root` 已經在首次開機刪掉了；`user` 的密碼跟安裝時 root 的密碼
+  相同。用 `user` 登入就是繁中桌面（首次登入 RunOnce 會設顯示語言），
   桌面同樣有 5 個圖示（新帳號首次登入繼承 Default profile）。
 - 第一次登入時 `first-boot-logon.ps1` 也會把開始功能表 5 項都關掉
   （最近新增的應用程式、建議的檔案／最近使用的檔案／捷徑清單項目、
@@ -158,9 +165,10 @@ RunOnce、下次登入再試（最多 5 次）。
   `DONE|0`；卡在哪一階段、重試幾次都看得到）。
 - 登入那步的 log：`%TEMP%\first-boot-logon.log`（登入的使用者
   自己的 Temp）。
-- 建 `user` 帳號的 log：
+- 建 `user` 帳號、改自動登入、刪 `root` 的 log：
   `C:\first-boot-automation\create-user-account.log`（失敗原因、
-  已存在跳過都寫在這裡；密碼不會出現在 log 裡）。
+  已存在跳過、自動登入改了沒、root 刪了沒都寫在這裡；密碼不會
+  出現在 log 裡）。
 - 看 log 最後幾行就知道哪個階段跳過／失敗，照上面的手動補跑即可。
 
 ## 測試狀況
