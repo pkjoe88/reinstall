@@ -50,8 +50,17 @@ RunOnce、下次登入再試（最多 5 次）。
   呼叫 `tools/create-user-account.ps1`，帳號名稱從
   `C:\create-user-account.conf` 讀（trans.sh 第 8 步寫進去的
   `SSH_USERNAME`／`RDP_USERNAME`；沒有這個檔案就預設 `user`／
-  `root`）。密碼從 `C:\Windows\Panther\Unattend.xml` 讀 SSH 帳號
-  的密碼（base64 解開、去掉尾端 `Password` 後綴），用同一個密碼
+  `root`）。密碼依序從三個來源讀：Winlogon `DefaultPassword`
+  （setup 處理 AutoLogon 時寫的明文密碼，主要來源）、
+  `C:\create-user-account.pw`（trans.sh 第 8 步寫的 base64，
+  跟應答檔裡同一個值；SSH 帳號是 Administrator、沒有
+  DefaultPassword 時用）、最後才是
+  `C:\Windows\Panther\Unattend.xml`（備援——setup 會在每個
+  pass 結束時把快取在 Panther 的密碼 `<Value>` 清掉，2026-12-03
+  真機首驗就是因為只靠 Panther 才讀不到密碼；見 CHANGES.md
+  第 28 節）。base64 解開是 UTF-16LE，先試
+  `AdministratorPassword` 後綴、再試 `Password` 後綴、都沒有就
+  整段當密碼用；讀完 `.pw` 檔立刻刪掉。用同一個密碼
   建 RDP 帳號並加進 Administrators 群組。建好之後把 Winlogon
   自動登入改成 RDP 帳號（`DefaultUserName`＝RDP 帳號名，
   `DefaultPassword` 不動、`AutoAdminLogon`＝1，寫完讀回驗證），

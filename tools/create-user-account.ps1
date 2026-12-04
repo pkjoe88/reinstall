@@ -28,14 +28,35 @@
 # only one account, so nothing is deleted. If the SSH account is the
 # built-in Administrator it cannot be deleted, so it is left alone.
 #
-# Password: same as the SSH account. It is read from C:\Windows\Panther\Unattend.xml
-# (cached by setup.exe; trans.sh also copies the substituted answer file
-# there in step 10). The <Value> is base64(UTF-16LE(password + "Password"))
-# for the user / AutoLogon entries, or base64(UTF-16LE(password +
+# Password: same as the SSH account. It is read from three sources, in
+# this order (first usable one wins; see Get-RootPassword):
+#   1. Winlogon DefaultPassword -- setup.exe writes the AutoLogon
+#      password (plaintext) there when it processes the specialize
+#      pass, so it is the primary source for the normal branch (SSH
+#      account is root or any non-Administrator name).
+#   2. C:\create-user-account.pw -- trans.sh step 8 writes the same
+#      base64 that went into the answer file. This covers the
+#      Administrator branch, where AutoLogon is deleted from the
+#      answer file so there is no DefaultPassword. The file is deleted
+#      right after reading, so the password does not stay on disk.
+#   3. C:\Windows\Panther\Unattend.xml -- fallback only. Setup.exe
+#      STRIPS the password <Value> fields from its cached copy at the
+#      end of each configuration pass, so by SetupComplete time the
+#      Values are usually empty (this is why the 2026-12-03 live test
+#      failed with "no usable password found": the file was there,
+#      the passwords had been scrubbed). Do NOT rely on Panther alone.
+# The base64 is base64(UTF-16LE(password + "Password")) for the user /
+# AutoLogon entries, or base64(UTF-16LE(password +
 # "AdministratorPassword")) for the administrator entry (reinstall.sh
 # computes it that way, see reinstall.sh password-windows-*-base64).
-# The password lives in memory only: it is never written to any log or
-# file, never printed, and cleared before the script exits.
+# Decoding strips a known suffix when present ("AdministratorPassword"
+# first -- it itself ends with "Password" -- then "Password"); when
+# neither suffix is present the decoded text is used as-is.
+# The password lives in memory only: it is never written to any log,
+# never printed, and cleared before the script exits. The one exception
+# is C:\create-user-account.pw, written by trans.sh (base64, same
+# obfuscation as the answer file itself); this script deletes it right
+# after reading, and again on exit if it is still there.
 #
 # Order (each step verifies before the next one runs):
 #   A. Make sure the RDP account exists and is in Administrators.
@@ -61,6 +82,7 @@ $DefaultRootAccountName = "root"
 $AccountName = $DefaultAccountName
 $RootAccountName = $DefaultRootAccountName
 $UnattendPath = "$env:SystemDrive\Windows\Panther\Unattend.xml"
+$PwFilePath = "$env:SystemDrive\create-user-account.pw"
 $LogDir = "$env:SystemDrive\first-boot-automation"
 $LogFile = Join-Path $LogDir "create-user-account.log"
 $WinlogonPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
@@ -75,7 +97,14 @@ function Write-Log {
 }
 
 function Get-PasswordFromValue {
-    param([string]$Base64Value, [string]$Suffix)
+    # Decode a base64(UTF-16LE(...)) password value. Returns a hashtable
+    # @{ Plain = <password>; Case = <which suffix rule matched> }, or
+    # $null when the value is empty, is not valid base64, or decodes to
+    # an empty string. Suffix order matters: "AdministratorPassword"
+    # itself ends with "Password", so it must be tried FIRST, otherwise
+    # a "Password" strip would leave "Administrator" behind. When
+    # neither suffix is present the decoded text is used as-is.
+    param([string]$Base64Value)
     if ([string]::IsNullOrWhiteSpace($Base64Value)) { return $null }
     try {
         $bytes = [Convert]::FromBase64String($Base64Value.Trim())
@@ -83,10 +112,18 @@ function Get-PasswordFromValue {
     } catch {
         return $null
     }
-    if (-not $text.EndsWith($Suffix)) { return $null }
-    $plain = $text.Substring(0, $text.Length - $Suffix.Length)
-    if ([string]::IsNullOrEmpty($plain)) { return $null }
-    return $plain
+    if ([string]::IsNullOrEmpty($text)) { return $null }
+    if ($text.EndsWith("AdministratorPassword")) {
+        $plain = $text.Substring(0, $text.Length - "AdministratorPassword".Length)
+        if ([string]::IsNullOrEmpty($plain)) { return $null }
+        return @{ Plain = $plain; Case = "AdministratorPassword-suffix" }
+    }
+    if ($text.EndsWith("Password")) {
+        $plain = $text.Substring(0, $text.Length - "Password".Length)
+        if ([string]::IsNullOrEmpty($plain)) { return $null }
+        return @{ Plain = $plain; Case = "Password-suffix" }
+    }
+    return @{ Plain = $text; Case = "as-is" }
 }
 
 function Get-ValueText {
@@ -100,33 +137,95 @@ function Get-ValueText {
     return $node.InnerText
 }
 
+function Get-WinlogonDefaultPassword {
+    # Primary source. When the answer file configures AutoLogon,
+    # setup.exe writes its password (plaintext) to Winlogon
+    # DefaultPassword during the specialize pass, and it is still there
+    # at SetupComplete time. Returns $null when the value is missing
+    # or empty (Administrator branch: AutoLogon is deleted from the
+    # answer file, so there is no DefaultPassword at all).
+    try {
+        $v = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultPassword" -ErrorAction Stop).DefaultPassword
+    } catch {
+        return $null
+    }
+    if ([string]::IsNullOrEmpty($v)) { return $null }
+    return $v
+}
+
+function Get-PasswordFromPwFile {
+    # Secondary source. trans.sh step 8 writes the stage-1 password
+    # (the same base64 that went into the answer file) to
+    # C:\create-user-account.pw. This covers the Administrator branch,
+    # where there is no Winlogon DefaultPassword. The file is deleted
+    # right after reading -- whether the decode worked or not -- so the
+    # password does not stay on disk. Returns the same hashtable as
+    # Get-PasswordFromValue, or $null when the file is missing,
+    # unreadable, empty, or undecodable.
+    if (-not (Test-Path -LiteralPath $PwFilePath)) { return $null }
+    $raw = $null
+    try {
+        $raw = Get-Content -LiteralPath $PwFilePath -Raw -ErrorAction Stop
+    } catch {
+        $raw = $null
+    } finally {
+        try { Remove-Item -LiteralPath $PwFilePath -Force -ErrorAction Stop } catch { }
+    }
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    return Get-PasswordFromValue -Base64Value $raw.Trim()
+}
+
 function Get-RootPassword {
     if ($null -ne $script:plainPassword) { return $script:plainPassword }
+
+    # 1. Winlogon DefaultPassword (setup writes it for AutoLogon).
+    $pw = Get-WinlogonDefaultPassword
+    if ($null -ne $pw) {
+        Write-Log "create-user-account: password read from Winlogon DefaultPassword"
+        $script:plainPassword = $pw
+        return $pw
+    }
+
+    # 2. Base64 file written by trans.sh step 8 (Administrator branch).
+    $decoded = Get-PasswordFromPwFile
+    if ($null -ne $decoded) {
+        Write-Log ("create-user-account: password read from create-user-account.pw ({0})" -f $decoded.Case)
+        $script:plainPassword = $decoded.Plain
+        return $decoded.Plain
+    }
+
+    # 3. Panther Unattend.xml (fallback only). Setup.exe strips the
+    #    password <Value> fields from its cached copy at the end of
+    #    each configuration pass, so this usually finds nothing -- that
+    #    is expected, not an error.
     if (-not (Test-Path $UnattendPath)) {
         Write-Log "create-user-account: Unattend.xml not found, cannot read password"
-        return $null
-    }
-    try {
-        [xml]$xml = Get-Content -Path $UnattendPath -Raw -Encoding utf8 -ErrorAction Stop
-    } catch {
-        Write-Log ("create-user-account: cannot read Unattend.xml: {0}" -f $_.Exception.Message)
-        return $null
-    }
-    $candidates = @(
-        @("//*[local-name()='AutoLogon']/*[local-name()='Password']/*[local-name()='Value']", "Password"),
-        @("//*[local-name()='LocalAccount']/*[local-name()='Password']/*[local-name()='Value']", "Password"),
-        @("//*[local-name()='AdministratorPassword']/*[local-name()='Value']", "AdministratorPassword")
-    )
-    foreach ($c in $candidates) {
-        $value = Get-ValueText -XmlDoc $xml -XPath $c[0]
-        if ([string]::IsNullOrWhiteSpace($value)) { continue }
-        $plain = Get-PasswordFromValue -Base64Value $value -Suffix $c[1]
-        if ($null -ne $plain) {
-            $script:plainPassword = $plain
-            return $plain
+    } else {
+        try {
+            [xml]$xml = Get-Content -Path $UnattendPath -Raw -Encoding utf8 -ErrorAction Stop
+        } catch {
+            Write-Log ("create-user-account: cannot read Unattend.xml: {0}" -f $_.Exception.Message)
+            $xml = $null
+        }
+        if ($null -ne $xml) {
+            $candidates = @(
+                "//*[local-name()='AutoLogon']/*[local-name()='Password']/*[local-name()='Value']",
+                "//*[local-name()='LocalAccount']/*[local-name()='Password']/*[local-name()='Value']",
+                "//*[local-name()='AdministratorPassword']/*[local-name()='Value']"
+            )
+            foreach ($xp in $candidates) {
+                $value = Get-ValueText -XmlDoc $xml -XPath $xp
+                if ([string]::IsNullOrWhiteSpace($value)) { continue }
+                $decoded = Get-PasswordFromValue -Base64Value $value
+                if ($null -ne $decoded) {
+                    Write-Log ("create-user-account: password read from Unattend.xml ({0})" -f $decoded.Case)
+                    $script:plainPassword = $decoded.Plain
+                    return $decoded.Plain
+                }
+            }
         }
     }
-    Write-Log "create-user-account: no usable password found in Unattend.xml (Value missing or suffix mismatch)"
+    Write-Log "create-user-account: no usable password found (Winlogon DefaultPassword missing, create-user-account.pw missing or undecodable, Unattend.xml Value missing or undecodable)"
     return $null
 }
 
@@ -336,6 +435,9 @@ try {
 } finally {
     $script:plainPassword = $null
     Write-Log "create-user-account: done"
+    if (Test-Path -LiteralPath $PwFilePath) {
+        Remove-Item -LiteralPath $PwFilePath -Force -ErrorAction SilentlyContinue
+    }
     if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     }

@@ -3999,6 +3999,20 @@ EOF
         printf '%s\n' "RDP_USERNAME=$rdp_username"
     } > "$os_dir/create-user-account.conf"
 
+    #    create-user-account.pw（2026-12-04 新增 §28）：把 stage-1 密碼的
+    #    base64（跟應答檔裡同一個值）寫進 C: 根目錄的 create-user-account.pw。
+    #    原因：setup.exe 會在每個 pass 結束時把快取在 Panther 的應答檔
+    #    裡的密碼 Value 清掉，所以 SetupComplete 時
+    #    create-user-account.ps1 在 Panther 裡讀不到密碼（2026-12-03
+    #    真機首驗失敗就是這個原因）；改由這裡留一份 base64 給它讀。
+    #    只有 install_windows() 流程才有 $password_base64（第 8785／
+    #    8796 行設定，全域變數）；modify_os_on_disk() 路徑沒有時跳過，
+    #    腳本改走 Winlogon DefaultPassword。檔案只有 base64（跟應答檔
+    #    同等級的混淆），腳本讀完立刻刪掉，不留密碼在碟上。
+    if [ -n "$password_base64" ]; then
+        printf '%s' "$password_base64" > "$os_dir/create-user-account.pw"
+    fi
+
     # 9. 首次開機自動化（fork 專屬）
     #    first-boot-setup.ps1：語言／FoD／更新／驅動匯出（狀態機＋重開接續），
     #    由 windows-first-boot.bat 在 SetupComplete／開機群組原則執行。

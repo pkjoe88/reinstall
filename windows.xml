@@ -147,9 +147,13 @@
                  PlainText=false）。不設 LogonCount：不設就是每次開機都自動
                  登入；設了只會登入 N 次就停。不設 Domain：本機帳號、電腦名稱
                  是自動產生的，省略 Domain 時 Windows 用本機電腦登入。
-                 注意：AutoLogon 的密碼在應答檔裡是 base64，裝完會快取在
-                 C:\Windows\Panther\Unattend.xml（跟 UserAccounts 密碼一樣）。
-                 若帳號是 Administrator（不是 root），trans.sh 會刪掉這段。 -->
+                 注意：AutoLogon 的密碼在應答檔裡是 base64。setup.exe 會在
+                 每個 pass 結束時把快取在 C:\Windows\Panther\Unattend.xml
+                 裡的密碼 <Value> 清掉，所以裝完不能再從 Panther 讀密碼
+                 （2026-12-03 真機首驗就是這樣失敗的）；首次開機讀密碼
+                 改走 Winlogon DefaultPassword／C:\create-user-account.pw
+                 （見 CHANGES.md §28）。若帳號是 Administrator（不是
+                 root），trans.sh 會刪掉這段。 -->
             <AutoLogon>
                 <Password>
                     <Value>%autologon_password%</Value>

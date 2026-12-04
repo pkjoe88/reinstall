@@ -411,6 +411,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：XML well-formed（python ElementTree）；`%locale%` 替換成 en-US 與 zh-TW 後都 well-formed；oobeSystem 現在有 International-Core 與 Shell-Setup 兩個元件，五個 Hide 設定原封不動。VM 上沒有真 Windows，OOBE 是否真的全跳過要等下次真機重灌驗。驗證方法：下次重灌後首次開機應直接到登入畫面，不出現國家／地區、鍵盤、隱私、帳號、WiFi 任何一頁。
 - 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §27。
 
+### 28. 首次開機讀密碼改走 Winlogon DefaultPassword＋.pw 檔：Panther 的密碼會被 setup 清掉（2026-12-04，`tools/create-user-account.ps1`、`trans.sh`、`windows.xml`；文件 `docs/first-boot-automation.md`）
+
+- 為什麼：2026-12-03 真機重灌，首次開機自動化 state 是 DONE，但 `create-user-account.log` 寫「no usable password found in Unattend.xml (Value missing or suffix mismatch)」：user 沒建出來、root 沒刪。原因是 Windows Setup 會在每個 pass 結束時把快取在 Panther 的 Unattend.xml 裡的密碼 `<Value>` 清掉（兩個獨立來源都這樣寫；setup 自己的行為），SetupComplete 時檔案還在、但密碼欄位已經是空的。§24／§25 假設「裝完密碼會快取在 Panther」是錯的——setup 其實有吃到正確密碼（root 帳號建好了、自動登入 root 也成功了），只是吃完就清掉，不留給別人讀。
+- 改了什麼：
+  (a) `tools/create-user-account.ps1` 讀密碼改成三個來源，依序試：(1) Winlogon `DefaultPassword`（setup 在 specialize 處理 AutoLogon 時寫進去的明文密碼；SSH 帳號是 root 等一般帳號時一定有，是主要來源）；(2) C: 根目錄的 `create-user-account.pw`（trans.sh 第 8 步寫的 base64，跟應答檔裡同一個值；SSH 帳號是 Administrator 時 AutoLogon 被刪、沒有 DefaultPassword，就靠這個）；(3) Panther 的 Unattend.xml（留著當備援，例如 setup 沒跑過的流程）。解碼放寬：base64 解開是 UTF-16LE，先試 `AdministratorPassword` 後綴（一定要先試這個，它本身以 `Password` 結尾）、再試 `Password` 後綴、都沒有就整段當密碼用；三種情況都寫 log（只寫是哪種，不寫密碼）。`.pw` 檔讀完立刻刪（讀成功或失敗都刪），腳本結束時再檢查一次，密碼不留碟上。
+  (b) `trans.sh` `modify_windows()` 第 8 步：寫完 `create-user-account.conf` 之後，`$password_base64` 非空時再寫一份到 C: 根目錄的 `create-user-account.pw`（跟 conf 同一個位置、同一個寫法）。`$password_base64` 是全域變數（`install_windows()` 第 8785／8796 行設定，`modify_windows /wim` 在第 9004 行呼叫，在同一個 shell 裡看得到）；`modify_os_on_disk()` 路徑沒有這個變數時跳過不寫，腳本改走 DefaultPassword。
+  (c) `windows.xml` 註解修正：AutoLogon 那段本來寫「裝完會快取在 Panther」，改成寫明 setup 會清掉 Panther 的密碼、改走 DefaultPassword／.pw 檔（功能不變，只改註解）。
+- 安全門不變：三個來源都讀不到可用密碼時，不建帳號、不刪 SSH 帳號，只寫 log（log 行寫明試過哪三個來源）。密碼還是不寫 log、不印螢幕、不留檔案。
+- 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡；解碼邏輯以 Python 模擬驗過（Password 後綴、AdministratorPassword 後綴、無後綴、Value 缺失、base64 損壞、密碼本身以 Password 結尾，全部正確；模擬的 log 輸出裡沒有出現密碼）。trans.sh 用 bash -n 過語法；windows.xml 用 python ElementTree 驗過 well-formed。VM 上沒有 PowerShell 與真 Windows，實際讀密碼、建 user、改自動登入、刪 root 要等下次真機重灌驗。驗證方法：裝完 net user 應只列出 user 和 Administrator（root 不在）；create-user-account.log 應寫從 Winlogon DefaultPassword 讀到密碼；C: 根目錄不應留下 create-user-account.pw。
+- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §28。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
