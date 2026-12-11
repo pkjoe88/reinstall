@@ -19,9 +19,11 @@ tools\prepare-and-reinstall.bat
 `get-iso-link.ps1`，上一層要有 `reinstall.bat`。總指揮一開始會檢查，
 缺檔案就直接停下來報錯。
 
-執行時會先問 OS 大小（GB，預設 140、最小 40），按 Enter 就用預設值，
-或輸入一個數字。這個值一路用到底：建 DATA 的起點計算、傳給
-`reinstall.bat` 的 `--os-size-gb`。接著會問要不要保留最後一顆分區
+執行時會先印出系統碟大小（GB 約數），再問 OS 大小（GB，預設 140、
+最小 40），按 Enter 就用預設值，或輸入一個數字。輸入後會再印出預估
+的 DATA 大小（以 DATA 起點公式估算）；OS 大到 DATA 沒空間時直接退回
+重問。這個值一路用到底：建 DATA 的起點計算、傳給 `reinstall.bat` 的
+`--os-size-gb`。接著會問要不要保留最後一顆分區
 （預設不保留；選保留時建 DATA 用 `-PreserveLast` 模式，見下節）。
 
 ## 流程（五步，失敗就停）

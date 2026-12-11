@@ -443,6 +443,12 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡；解碼邏輯以 Python 模擬驗過（Password 後綴、AdministratorPassword 後綴、無後綴、Value 缺失、base64 損壞、密碼本身以 Password 結尾，全部正確；模擬的 log 輸出裡沒有出現密碼）。trans.sh 用 bash -n 過語法；windows.xml 用 python ElementTree 驗過 well-formed。VM 上沒有 PowerShell 與真 Windows，實際讀密碼、建 user、改自動登入、刪 root 要等下次真機重灌驗。驗證方法：裝完 net user 應只列出 user 和 Administrator（root 不在）；create-user-account.log 應寫從 Winlogon DefaultPassword 讀到密碼；C: 根目錄不應留下 create-user-account.pw。
 - 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §28。
 
+### 29. 問 OS 大小前先顯示系統碟大小與預估 DATA 大小（2026-12-11，`tools/prepare-and-reinstall.bat`；文件 `docs/prepare-and-reinstall.md`）
+
+- 為什麼：2026-12-11 阿達跑到 OS 大小提示時問「這個是不是該改一改」：舊提示只說預設 140、最小 40，沒告訴使用者碟多大、DATA 會剩多少，等於盲填。2026-12-02 的設計本來就說要先讀出整顆硬碟大小再讓用戶決定，這段一直沒做。
+- 改了什麼：問 OS 大小之前，先以 PowerShell 讀 C: 所在系統碟大小並印出（約數 GB，讀不到就跳過、不擋路）；輸入通過驗證後，再按 DATA 起點公式（底座 1041 MiB＋OS 大小＋installer 5300 MiB，GPT 底座計算）算出預估 DATA 大小並印出；OS 大到 DATA 沒空間時直接退回重問，不等建 DATA 那步才失敗。
+- 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 IF／FOR 區塊內的 echo；算式以 240GB 碟、OS 150GB 驗算：DATA 約 67GB，與 12/03 真機的 67.3GB 一致。真機跑新版提示待下次重灌驗（本次阿達等改好再重跑）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

@@ -74,6 +74,15 @@ REM does not touch Defender; it only warns so the user can turn real-time
 REM protection off first if the geoip download fails.
 if not exist "%~dp0..\geoip" call :log "NOTE: no geoip file found next to reinstall.bat. If reinstall.bat fails downloading geoip, turn off Defender real-time protection and run this script again."
 
+REM --- show system disk size before asking (2026-12-11: the old prompt
+REM asked for OS size without showing the disk size or the DATA remainder,
+REM so the user had to decide blind) ---
+for /f %%G in ('powershell -NoLogo -NoProfile -NonInteractive -Command "[int]((Get-Partition -DriveLetter C | Get-Disk).Size / 1MB)"') do set "DISK_MIB=%%G"
+if not defined DISK_MIB goto :ask_os_size
+if %DISK_MIB% LEQ 0 goto :ask_os_size
+set /a DISK_GB=DISK_MIB / 1024
+call :log "System disk: about %DISK_GB% GB."
+
 REM --- ask OS size ---
 :ask_os_size
 set "OS_SIZE="
@@ -83,7 +92,15 @@ echo %OS_SIZE%| findstr /r "^[0-9][0-9]*$" >nul
 if errorlevel 1 goto :bad_os_size
 if %OS_SIZE% LSS 40 goto :bad_os_size
 call :log "OS size: %OS_SIZE% GB"
+if not defined DISK_MIB goto :os_size_ok
+set /a DATA_MIB=DISK_MIB - 1041 - OS_SIZE*1024 - 5300
+if %DATA_MIB% LEQ 0 goto :bad_os_size_data
+set /a DATA_GB=DATA_MIB / 1024
+call :log "Estimated REINSTALL-DATA size if built new: about %DATA_GB% GB."
 goto :os_size_ok
+:bad_os_size_data
+call :log "OS size %OS_SIZE% GB leaves no room for REINSTALL-DATA on this disk. Enter a smaller size."
+goto :ask_os_size
 :bad_os_size
 call :log "Invalid OS size. Enter a number, minimum 40."
 goto :ask_os_size
