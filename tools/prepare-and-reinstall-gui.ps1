@@ -1,0 +1,328 @@
+﻿# prepare-and-reinstall-gui.ps1
+# GUI front-end for prepare-and-reinstall.bat (one-click prepare and reinstall).
+# Shows the system disk size, lets the user pick the OS size (with a live
+# REINSTALL-DATA estimate) and the preserve option, then runs
+# prepare-and-reinstall.bat with those values as command-line arguments
+# (so the .bat skips its console prompts) in a visible console window.
+# The console window stays visible: stage-1 asks for the root password
+# there, and the detailed script output goes there. This window tails
+# prepare-and-reinstall.log for a step-level view.
+# Requires Windows PowerShell 5.1 + .NET Framework (built into Windows 10/11).
+# Run as Administrator (the script offers to relaunch elevated).
+# This file is UTF-8 with BOM because the UI text is Traditional Chinese.
+
+$ErrorActionPreference = "Stop"
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+$script:toolsDir = Split-Path -Parent $PSCommandPath
+$script:batPath = Join-Path $script:toolsDir "prepare-and-reinstall.bat"
+$script:logPath = Join-Path $script:toolsDir "prepare-and-reinstall.log"
+$script:proc = $null
+$script:running = $false
+$script:logOffset = 0
+
+# --- admin check: offer to relaunch elevated ---
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+$script:isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $script:isAdmin) {
+    $answer = [System.Windows.Forms.MessageBox]::Show(
+        "這個工具要以系統管理員身分執行，才能建分區、備份驅動。`r`n要現在以系統管理員身分重新啟動嗎？",
+        "需要系統管理員身分",
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
+        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    }
+    exit
+}
+
+# --- read disk info (same source as the .bat: C: partition -> its disk) ---
+$script:diskMib = 0
+$script:diskGb = 0
+$script:unallocMib = 0
+$script:lastLetter = ""
+$script:lastGb = 0
+try {
+    $disk = Get-Partition -DriveLetter C | Get-Disk
+    $script:diskMib = [int]($disk.Size / 1MB)
+    $script:diskGb = [int]($script:diskMib / 1024)
+    $alloc = $disk.AllocatedSize
+    if ($null -eq $alloc) {
+        $parts = Get-Partition -DiskNumber $disk.Number
+        $sum = 0
+        foreach ($p in $parts) { $sum += $p.Size }
+        $alloc = $sum
+    }
+    $script:unallocMib = [int](($disk.Size - $alloc) / 1MB)
+    if ($script:unallocMib -lt 0) { $script:unallocMib = 0 }
+    $last = Get-Partition -DiskNumber $disk.Number | Sort-Object PartitionNumber | Select-Object -Last 1
+    if ([string]::IsNullOrEmpty($last.DriveLetter)) {
+        $script:lastLetter = "無代號"
+    } else {
+        $script:lastLetter = $last.DriveLetter + ":"
+    }
+    $script:lastGb = [int]($last.Size / 1GB)
+} catch {
+    # Disk info unavailable: the form shows "讀不到", the .bat reads it again.
+}
+
+# --- form ---
+$form = New-Object System.Windows.Forms.Form
+$form.Text = "一鍵備妥＋重灌（GUI）"
+$form.Size = New-Object System.Drawing.Size(660, 600)
+$form.StartPosition = "CenterScreen"
+$form.FormBorderStyle = "FixedDialog"
+$form.MaximizeBox = $false
+
+$lblTitle = New-Object System.Windows.Forms.Label
+$lblTitle.Text = "一鍵備妥＋重灌"
+$lblTitle.Font = New-Object System.Drawing.Font("Microsoft JhengHei", 14, [System.Drawing.FontStyle]::Bold)
+$lblTitle.Location = New-Object System.Drawing.Point(16, 12)
+$lblTitle.Size = New-Object System.Drawing.Size(600, 28)
+$form.Controls.Add($lblTitle)
+
+$lblDisk = New-Object System.Windows.Forms.Label
+if ($script:diskMib -gt 0) {
+    $lblDisk.Text = "系統碟：約 $script:diskGb GB（C: 所在的磁碟）"
+} else {
+    $lblDisk.Text = "系統碟：讀不到（執行時由 .bat 再讀）"
+}
+$lblDisk.Location = New-Object System.Drawing.Point(16, 48)
+$lblDisk.Size = New-Object System.Drawing.Size(620, 20)
+$form.Controls.Add($lblDisk)
+
+$lblLast = New-Object System.Windows.Forms.Label
+if ($script:diskMib -gt 0) {
+    $lblLast.Text = "最後一顆分區：$script:lastLetter，約 $script:lastGb GB"
+} else {
+    $lblLast.Text = "最後一顆分區：讀不到"
+}
+$lblLast.Location = New-Object System.Drawing.Point(16, 72)
+$lblLast.Size = New-Object System.Drawing.Size(620, 20)
+$form.Controls.Add($lblLast)
+
+$lblUnalloc = New-Object System.Windows.Forms.Label
+if ($script:diskMib -gt 0) {
+    $unallocGb = [int]($script:unallocMib / 1024)
+    $lblUnalloc.Text = "未配置空間：約 $unallocGb GB（保留模式需要最後分區之後至少 5 GB）"
+} else {
+    $lblUnalloc.Text = "未配置空間：讀不到"
+}
+$lblUnalloc.Location = New-Object System.Drawing.Point(16, 96)
+$lblUnalloc.Size = New-Object System.Drawing.Size(620, 20)
+$form.Controls.Add($lblUnalloc)
+
+$lblOs = New-Object System.Windows.Forms.Label
+$lblOs.Text = "OS 大小 (GB)："
+$lblOs.Location = New-Object System.Drawing.Point(16, 128)
+$lblOs.Size = New-Object System.Drawing.Size(120, 20)
+$form.Controls.Add($lblOs)
+
+$numOs = New-Object System.Windows.Forms.NumericUpDown
+$numOs.Minimum = 40
+if ($script:diskGb -gt 0) {
+    $numOs.Maximum = [Math]::Max(40, $script:diskGb - 6)
+} else {
+    $numOs.Maximum = 500
+}
+$numOs.Value = 140
+$numOs.Increment = 10
+$numOs.Location = New-Object System.Drawing.Point(150, 124)
+$numOs.Size = New-Object System.Drawing.Size(90, 24)
+$form.Controls.Add($numOs)
+
+$lblOsNote = New-Object System.Windows.Forms.Label
+$lblOsNote.Text = "預設 140，最小 40"
+$lblOsNote.Location = New-Object System.Drawing.Point(250, 128)
+$lblOsNote.Size = New-Object System.Drawing.Size(380, 20)
+$form.Controls.Add($lblOsNote)
+
+$lblEstimate = New-Object System.Windows.Forms.Label
+$lblEstimate.Location = New-Object System.Drawing.Point(16, 156)
+$lblEstimate.Size = New-Object System.Drawing.Size(620, 20)
+$form.Controls.Add($lblEstimate)
+
+$chkPreserve = New-Object System.Windows.Forms.CheckBox
+$chkPreserve.Text = "保留最後一顆分區，在其後面建 DATA（不縮小、不刪除、不改標籤）"
+$chkPreserve.Location = New-Object System.Drawing.Point(16, 188)
+$chkPreserve.Size = New-Object System.Drawing.Size(620, 24)
+$form.Controls.Add($chkPreserve)
+
+$lblPreserveNote = New-Object System.Windows.Forms.Label
+$lblPreserveNote.Location = New-Object System.Drawing.Point(36, 214)
+$lblPreserveNote.Size = New-Object System.Drawing.Size(600, 36)
+$form.Controls.Add($lblPreserveNote)
+
+$chkWhole = New-Object System.Windows.Forms.CheckBox
+$chkWhole.Text = "同時把整顆保留磁碟的內容都複製到 DATA（預設只複製 kit）"
+$chkWhole.Location = New-Object System.Drawing.Point(36, 252)
+$chkWhole.Size = New-Object System.Drawing.Size(600, 24)
+$chkWhole.Enabled = $false
+$form.Controls.Add($chkWhole)
+
+$btnStart = New-Object System.Windows.Forms.Button
+$btnStart.Text = "開始備妥＋重灌"
+$btnStart.Location = New-Object System.Drawing.Point(16, 292)
+$btnStart.Size = New-Object System.Drawing.Size(200, 36)
+$form.Controls.Add($btnStart)
+
+$btnClose = New-Object System.Windows.Forms.Button
+$btnClose.Text = "關閉"
+$btnClose.Location = New-Object System.Drawing.Point(232, 292)
+$btnClose.Size = New-Object System.Drawing.Size(100, 36)
+$form.Controls.Add($btnClose)
+
+$lblStatus = New-Object System.Windows.Forms.Label
+$lblStatus.Text = "尚未開始"
+$lblStatus.Location = New-Object System.Drawing.Point(16, 340)
+$lblStatus.Size = New-Object System.Drawing.Size(620, 20)
+$form.Controls.Add($lblStatus)
+
+$lblHint = New-Object System.Windows.Forms.Label
+$lblHint.Text = "詳細輸出在黑色命令視窗裡；stage-1 問 root 密碼時在那邊輸入。這個視窗只顯示步驟摘要（prepare-and-reinstall.log）。"
+$lblHint.Location = New-Object System.Drawing.Point(16, 362)
+$lblHint.Size = New-Object System.Drawing.Size(620, 36)
+$form.Controls.Add($lblHint)
+
+$txtLog = New-Object System.Windows.Forms.TextBox
+$txtLog.Multiline = $true
+$txtLog.ReadOnly = $true
+$txtLog.ScrollBars = "Vertical"
+$txtLog.Font = New-Object System.Drawing.Font("Consolas", 9)
+$txtLog.Location = New-Object System.Drawing.Point(16, 404)
+$txtLog.Size = New-Object System.Drawing.Size(620, 150)
+$form.Controls.Add($txtLog)
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 500
+
+# --- estimate: same formula as the .bat (GPT base 1041 MiB + OS + installer 5300 MiB) ---
+function Update-Estimate {
+    $os = [int]$numOs.Value
+    if ($script:diskMib -le 0) {
+        $lblEstimate.Text = "預估 DATA 大小：讀不到系統碟大小，執行時由 .bat 再算"
+        $lblEstimate.ForeColor = [System.Drawing.Color]::Black
+        $btnStart.Enabled = $true
+        return
+    }
+    $dataMib = $script:diskMib - 1041 - ($os * 1024) - 5300
+    if ($dataMib -le 0) {
+        $lblEstimate.Text = "OS 太大，DATA 沒空間，請改小一點"
+        $lblEstimate.ForeColor = [System.Drawing.Color]::Red
+        $btnStart.Enabled = $false
+    } else {
+        $dataGb = [int]($dataMib / 1024)
+        $lblEstimate.Text = "預估 DATA 大小：約 $dataGb GB（新建 DATA 時）"
+        $lblEstimate.ForeColor = [System.Drawing.Color]::Black
+        $btnStart.Enabled = $true
+    }
+}
+
+function Update-PreserveNote {
+    if ($chkPreserve.Checked) {
+        $chkWhole.Enabled = $true
+        $unallocGb = [int]($script:unallocMib / 1024)
+        $lblPreserveNote.Text = "保留模式：trans.sh 重灌時還是會刪掉這顆分區，檔案要先備份進 DATA 才活得下來。後面未配置空間約 $unallocGb GB，不夠 5 GB 時執行會直接停下來（不會動任何分區）。"
+        if ($script:diskMib -gt 0 -and $script:unallocMib -lt 5120) {
+            $lblPreserveNote.ForeColor = [System.Drawing.Color]::Red
+        } else {
+            $lblPreserveNote.ForeColor = [System.Drawing.Color]::Black
+        }
+    } else {
+        $chkWhole.Enabled = $false
+        $chkWhole.Checked = $false
+        $lblPreserveNote.Text = "不保留：最後一顆分區會依 build-data-partition 的規則處理（空的刪掉重建 DATA，有資料的縮小，不會刪資料）。"
+        $lblPreserveNote.ForeColor = [System.Drawing.Color]::Black
+    }
+}
+
+$numOs.Add_ValueChanged({ Update-Estimate })
+$chkPreserve.Add_CheckedChanged({ Update-PreserveNote })
+
+$btnClose.Add_Click({ $form.Close() })
+
+$btnStart.Add_Click({
+    $os = [int]$numOs.Value
+    $preserve = "N"
+    $whole = "N"
+    if ($chkPreserve.Checked) { $preserve = "Y" }
+    if ($chkWhole.Checked) { $whole = "Y" }
+    if (($script:diskMib -gt 0) -and (($script:diskMib - 1041 - ($os * 1024) - 5300) -le 0)) {
+        [System.Windows.Forms.MessageBox]::Show("OS 太大，DATA 沒空間，請改小一點。", "OS 太大",
+            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
+    if (-not (Test-Path $script:batPath)) {
+        [System.Windows.Forms.MessageBox]::Show("找不到 prepare-and-reinstall.bat（應與這個 GUI 在同一個 tools 目錄）。", "缺少檔案",
+            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = "cmd.exe"
+    $psi.Arguments = "/c `"$script:batPath`" $os $preserve $whole"
+    $psi.WorkingDirectory = $script:toolsDir
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $false
+    try {
+        $script:proc = [System.Diagnostics.Process]::Start($psi)
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("啟動失敗：" + $_.Exception.Message, "啟動失敗",
+            [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
+    $script:logOffset = 0
+    $script:running = $true
+    $btnStart.Enabled = $false
+    $numOs.Enabled = $false
+    $chkPreserve.Enabled = $false
+    $chkWhole.Enabled = $false
+    $lblStatus.Text = "執行中：黑色命令視窗裡在跑，stage-1 問密碼時在那邊輸入。"
+    $txtLog.AppendText("開始執行：OS $os GB，保留=$preserve，整碟備份=$whole`r`n")
+    $timer.Start()
+})
+
+$timer.Add_Tick({
+    if (Test-Path $script:logPath) {
+        try {
+            $fs = New-Object System.IO.FileStream($script:logPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            if ($fs.Length -lt $script:logOffset) { $script:logOffset = 0 }
+            if ($fs.Length -gt $script:logOffset) {
+                $fs.Seek($script:logOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+                $buf = New-Object byte[] ($fs.Length - $script:logOffset)
+                $read = $fs.Read($buf, 0, $buf.Length)
+                $script:logOffset = $fs.Position
+                if ($read -gt 0) {
+                    $text = [System.Text.Encoding]::Default.GetString($buf, 0, $read)
+                    $txtLog.AppendText($text)
+                }
+            }
+            $fs.Close()
+        } catch {
+            # Log file is being written; try again on the next tick.
+        }
+    }
+    if ($script:running -and $null -ne $script:proc -and $script:proc.HasExited) {
+        $timer.Stop()
+        $script:running = $false
+        $code = $script:proc.ExitCode
+        if ($code -eq 0) {
+            $lblStatus.Text = "完成（結束碼 0）。"
+        } else {
+            $lblStatus.Text = "失敗（結束碼 $code）。重灌沒有開始，看黑色視窗或 log 找原因。"
+        }
+        $btnStart.Enabled = $true
+        $numOs.Enabled = $true
+        $chkPreserve.Enabled = $true
+        Update-PreserveNote
+        Update-Estimate
+    }
+})
+
+$form.Add_FormClosed({ $timer.Stop() })
+
+Update-Estimate
+Update-PreserveNote
+[void]$form.ShowDialog()

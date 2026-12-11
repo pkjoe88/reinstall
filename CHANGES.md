@@ -449,6 +449,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 改了什麼：問 OS 大小之前，先以 PowerShell 讀 C: 所在系統碟大小並印出（約數 GB，讀不到就跳過、不擋路）；輸入通過驗證後，再按 DATA 起點公式（底座 1041 MiB＋OS 大小＋installer 5300 MiB，GPT 底座計算）算出預估 DATA 大小並印出；OS 大到 DATA 沒空間時直接退回重問，不等建 DATA 那步才失敗。
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 IF／FOR 區塊內的 echo；算式以 240GB 碟、OS 150GB 驗算：DATA 約 67GB，與 12/03 真機的 67.3GB 一致。真機跑新版提示待下次重灌驗（本次阿達等改好再重跑）。
 
+### 30. 一鍵備妥改成 GUI 視窗：系統碟／OS 大小／保留分區用選的不用打字（2026-12-11，新增 `tools/prepare-and-reinstall-gui.ps1`、`tools/prepare-and-reinstall-gui.bat`，`tools/prepare-and-reinstall.bat`；文件 `docs/prepare-and-reinstall.md`）
+
+- 為什麼：2026-12-11 阿達跑到 OS 大小提示時說「這個就不能做成有 GUI 介面的嗎」：cmd 一問一答容易看漏（§29 印出的系統碟大小他第一眼就說「一樣啊」），而且 stage-1 之前三個問題都要守著打字。這次重灌他就要用 GUI 版，停掉 cmd 那輪也沒差。
+- 改了什麼：
+  (a) 新增 `tools/prepare-and-reinstall-gui.ps1`（WinForms，UTF-8 with BOM＋CRLF，介面文字是繁體中文）：視窗顯示系統碟大小（跟 .bat 同一個來源：C: 分區 → 所在磁碟）、最後一顆分區（代號＋大小）、未配置空間；OS 大小用數字框（預設 140、最小 40、上限是碟大小減 6GB），改數字就即時算出預估 DATA 大小（跟 §29 同一個公式：碟 MiB − 1041 − OS×1024 − 5300），OS 大到 DATA 沒空間時顯示紅字、開始按鈕停用；保留分區用勾選（勾了才出現「整顆保留磁碟一起複製」），勾保留時顯示後面未配置空間夠不夠 5GB（不夠顯示紅字，但不擋開始，.ps1 執行時會自己停下來）。不是管理員身分時，GUI 問要不要以系統管理員身分重新啟動。
+  (b) 新增 `tools/prepare-and-reinstall-gui.bat`（純 ASCII＋CRLF，雙擊啟動器）：只做一件事，用 PowerShell 啟動 GUI；GUI 啟動失敗時 pause 讓錯誤停在畫面上。
+  (c) `tools/prepare-and-reinstall.bat` 接受命令列參數：`prepare-and-reinstall.bat [OS 大小] [保留 Y/N] [整碟 Y/N]`，合法就跳過提問直接跑；參數不合法（不是數字、小於 40、不是 Y/N、OS 大到 DATA 沒空間）時改回提問，不會卡在無限重問（每個參數只用一次、用過就清掉）。不帶參數時行為跟以前完全相同。流程本身不變：GUI 只是把選好的值傳給 .bat，建 DATA、備份、抓 .msu、生 ISO 連結、跑 reinstall.bat 還是 .bat 在做。
+  (d) GUI 不跑流程、不接 stdin：按開始後，GUI 在一個另外開的黑色命令視窗裡跑 .bat，stage-1 問 root 密碼時在那邊輸入，詳細輸出也在那邊；GUI 視窗每 0.5 秒讀 `prepare-and-reinstall.log` 顯示步驟摘要，.bat 結束時顯示結束碼。關掉 GUI 視窗不會停掉命令視窗裡的流程。
+- 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 IF／FOR 區塊內的 echo；參數流程以模擬驗過 8 種組合（合法跳過提問、三種不合法都改回提問、OS 220GB 正確因 DATA 沒空間退回重問）；.ps1 括號平衡、沒有 PowerShell 7 才有的語法、預估公式與 .bat 相同（碟 228,937 MiB、OS 150GB 算出 DATA 68,996 MiB，跟 2026-12-11 真機跑的數字一致）。VM 上沒有 Windows 桌面，GUI 視窗本身沒跑起來測過；第一次真機使用就是 2026-12-11 這次重灌（阿達停掉 cmd 那輪、改用 GUI 跑）。
+- 注意：之前列為 §30 候選的四項（KB5132061 裝了 UBR 不變、首次開機語言覆寫空白、SMB1Protocol 逾時、DRIVER log 空白結束碼）仍暫緩、不在本節，等阿達重開再編號。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

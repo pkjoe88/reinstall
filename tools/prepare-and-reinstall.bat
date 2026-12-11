@@ -31,6 +31,13 @@ REM partition itself during the reinstall; only the files in DATA survive.
 REM
 REM This file is UTF-8 with BOM and CRLF endings. Commands are pure ASCII.
 REM Chinese appears only in REM comments and prompt strings.
+REM
+REM Command-line arguments (2026-12-11, GUI): prepare-and-reinstall.bat [OS_SIZE] [Y|N] [Y|N]
+REM   %1 = OS size in GB (number, minimum 40); empty or invalid = ask
+REM   %2 = preserve the last partition (Y/N); empty or invalid = ask
+REM   %3 = also copy the whole preserved drive (Y/N, preserve mode only)
+REM Each argument is used once: if it fails validation the script asks
+REM instead of looping on the bad value. No arguments = ask everything.
 REM Do not put a bare parenthesis in an echo line inside an IF or FOR block.
 REM All user-visible messages go through the :log subroutine, and error
 REM exits go through the :fail labels below, so no echo sits inside a block.
@@ -83,10 +90,17 @@ if %DISK_MIB% LEQ 0 goto :ask_os_size
 set /a DISK_GB=DISK_MIB / 1024
 call :log "System disk: about %DISK_GB% GB."
 
+REM --- command-line arguments: each is used once, then cleared ---
+set "OS_ARG=%~1"
+set "PRESERVE_ARG=%~2"
+set "WHOLE_ARG=%~3"
+
 REM --- ask OS size ---
 :ask_os_size
 set "OS_SIZE="
-set /p "OS_SIZE=OS size in GB, default 140, minimum 40: "
+if not "%OS_ARG%"=="" set "OS_SIZE=%OS_ARG%"
+set "OS_ARG="
+if "%OS_SIZE%"=="" set /p "OS_SIZE=OS size in GB, default 140, minimum 40: "
 if "%OS_SIZE%"=="" set "OS_SIZE=140"
 echo %OS_SIZE%| findstr /r "^[0-9][0-9]*$" >nul
 if errorlevel 1 goto :bad_os_size
@@ -109,7 +123,9 @@ goto :ask_os_size
 REM --- ask whether to preserve the last partition ---
 :ask_preserve
 set "PRESERVE_ANSWER="
-set /p "PRESERVE_ANSWER=Keep the last partition as it is and build DATA after it? (Y/N, default N): "
+if not "%PRESERVE_ARG%"=="" set "PRESERVE_ANSWER=%PRESERVE_ARG%"
+set "PRESERVE_ARG="
+if "%PRESERVE_ANSWER%"=="" set /p "PRESERVE_ANSWER=Keep the last partition as it is and build DATA after it? (Y/N, default N): "
 if "%PRESERVE_ANSWER%"=="" set "PRESERVE_ANSWER=N"
 if /i "%PRESERVE_ANSWER%"=="Y" goto :preserve_yes
 if /i "%PRESERVE_ANSWER%"=="N" goto :preserve_no
@@ -137,7 +153,9 @@ if "%PRESERVE_FLAG%"=="" goto :skip_preserve_backup
 call :log "[preserve] Backing up the preserved partition contents into DATA..."
 :ask_whole_drive
 set "WHOLE_ANSWER="
-set /p "WHOLE_ANSWER=Also copy the whole preserved drive into DATA? (Y/N, default N): "
+if not "%WHOLE_ARG%"=="" set "WHOLE_ANSWER=%WHOLE_ARG%"
+set "WHOLE_ARG="
+if "%WHOLE_ANSWER%"=="" set /p "WHOLE_ANSWER=Also copy the whole preserved drive into DATA? (Y/N, default N): "
 if "%WHOLE_ANSWER%"=="" set "WHOLE_ANSWER=N"
 if /i "%WHOLE_ANSWER%"=="Y" goto :whole_drive_yes
 if /i "%WHOLE_ANSWER%"=="N" goto :whole_drive_no

@@ -26,6 +26,26 @@ tools\prepare-and-reinstall.bat
 `--os-size-gb`。接著會問要不要保留最後一顆分區
 （預設不保留；選保留時建 DATA 用 `-PreserveLast` 模式，見下節）。
 
+## GUI 版
+
+不想在命令視窗一問一答時，雙擊 `tools\prepare-and-reinstall-gui.bat`：
+它會啟動 `tools\prepare-and-reinstall-gui.ps1`（WinForms 視窗，Windows
+內建，不用另外裝東西）。視窗上顯示系統碟大小、最後一顆分區、未配置
+空間；OS 大小用數字框選（邊選邊算出預估 DATA 大小，跟 §29 同一個公式）；
+保留分區用勾選的（勾了才出現「整顆保留磁碟一起複製」的選項）。按
+「開始備妥＋重灌」後，GUI 把選好的值當參數傳給
+`prepare-and-reinstall.bat`（`OS 大小 保留 Y/N 整碟 Y/N`），.bat 就
+跳過提問直接跑，流程跟命令列版完全相同。
+
+GUI 本身不跑流程：實際執行在一個另外開的黑色命令視窗裡，stage-1 問
+root 密碼時在那邊輸入，詳細輸出也在那邊；GUI 視窗只顯示
+`prepare-and-reinstall.log` 的步驟摘要。不是管理員身分時，GUI 會問要
+不要以系統管理員身分重新啟動。
+
+命令列版也可以直接帶參數，不經 GUI：`prepare-and-reinstall.bat 150 N`
+（OS 150GB、不保留；第三個參數只在保留模式用）。參數不合法時改回提問，
+不會卡在無限重問。
+
 ## 流程（五步，失敗就停）
 
 總指揮依序做五步，每一步都顯示進度、寫 log（同目錄的
@@ -138,8 +158,9 @@ https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterp
   geoip，會被即時保護擋）。總指揮不會關 Defender，只會在找不到
   geoip 時提醒一次；如果 `reinstall.bat` 的 geoip 下載失敗，關掉即時
   保護再重跑總指揮。
-- 重開機前拔掉 USB 碟（GRUB 的 hd0／hd1 問題，見 CHANGES.md §14 的
-  fix #7 說明）。
+- §14 之後重開機前不用拔 USB 碟：GRUB 內嵌 search 設定，不靠寫死的
+  prefix 找 grub.cfg，USB 插著也不會掉進 `grub>`。2026-12-11 這次
+  重灌就是留著 USB 驗證（見 CHANGES.md §14 的 fix #7 說明）。
 - 總指揮跑完、重灌開始後，機器會重開機進安裝環境，WinPE 約 10–20
   分鐘沒有遠端畫面，不要強制斷電。
 - KB5043080 不再下載：2026-12-02 實機驗證 KB5132061 可直接裝在
@@ -155,5 +176,11 @@ https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterp
 - `.ps1` 維持純 ASCII＋CRLF、括號平衡。
 - 保留模式（`-PreserveLast`）的判斷以假數字模擬驗過：240GB 碟、D: 到碟尾時正確停下來報數字；500GB 碟、D: 之後有空間時正確建 DATA。真機切分區要等下次重灌驗。
 - `.bat` 的流程以靜態檢查驗過（每步的呼叫、參數、失敗停下邏輯）。
+- GUI 版（§30）：`prepare-and-reinstall-gui.ps1` 是 UTF-8 with BOM＋CRLF
+  （介面文字是繁體中文），啟動器 `.bat` 純 ASCII＋CRLF；.bat 的參數
+  流程以模擬驗過（合法參數跳過提問、不合法改回提問、不會無限重問；
+  OS 150GB、碟 228,937 MiB 時 DATA 預估 68,996 MiB，與 2026-12-11
+  真機跑的數字一致）。VM 上沒有 Windows 桌面，GUI 視窗本身沒跑起來
+  測過，第一次真機使用就是 2026-12-11 這次重灌。
 - VM 上沒有真 Windows，diskpart／Resize-Partition 實際切分區、
   reinstall.bat 實際跑要等下次真機驗。
