@@ -3733,8 +3733,18 @@ install_grub_win() {
         # efi
         info install grub for efi
 
+        # 內嵌開機設定：用 search 在所有磁碟上找 grub.cfg 再載入，不靠寫死的 prefix
+        # 2026-12-01 實測：USB 碟讓韌體把系統碟排成 hd1，grub-probe 寫死的 prefix (hd0)
+        # 指錯碟，GRUB 找不到 grub.cfg 掉到命令列；拔掉 USB 才進得去
+        # search/configfile 模組已在 grub_modules 裡；找不到時會照舊走 prefix 查找，不影響原行為
+        local grub_early_cfg=$tmp/grub-early.cfg
+        cat >"$grub_early_cfg" <<'EOF'
+search --no-floppy --file --set=root /grub.cfg
+configfile /grub.cfg
+EOF
+
         grub_efi=$(get_grub_efi_filename)
-        $grub-mkimage -p $prefix -O $grub_arch -o "$(cygpath -w "$grub_dir/$grub_efi")" $grub_modules
+        $grub-mkimage -p $prefix -c "$(cygpath -w "$grub_early_cfg")" -O $grub_arch -o "$(cygpath -w "$grub_dir/$grub_efi")" $grub_modules
         add_efi_entry_in_windows "$grub_dir/$grub_efi"
     else
         # bios

@@ -225,7 +225,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (b) `trans.sh` 的 `add_driver_intel_nic()` 加 GitHub 備援：瀏覽器下載失敗時改抓 `releases/download/nic-driver-latest/intel-nic-driver.zip`（GitHub 不擋 curl，走一般下載）；解壓後沒有 .inf 時也再試一次 GitHub；GitHub 也抓不到就沿用原流程（解壓找不到 .inf 照原樣報錯，不新增失敗模式）。備份包是匯出的驅動資料夾（平鋪版式、沒有 Intel 安裝包的 Win<arch>/<NDIS> 目錄結構），所以加了一段 flat-layout 搜尋：只有 Intel 版式完全沒注入時才跑，用同樣的 VEN/DEV 相容 ID 在 $drv/intel 下不限制路徑找 .inf 注入；已注入的由 cp_drivers 去重。
 - 還缺什麼：這次沒有任何驅動包可上傳——舊 Windows 已經被蓋掉（192.168.8.32 正在重灌），`nic-driver-latest` 指標 Release 與第一包驅動要等安裝完成、從新系統跑一次備份腳本後才有。在那之前 trans.sh 的 GitHub 備援抓不到檔案會直接跳過、走原流程（等同沒有備援），不影響現有安裝。
 - 驗證：`bash -n` 通過（trans.sh）；.ps1 只做了靜態檢查（純 ASCII、CRLF、括號平衡、每步都有檢查與報錯），VM 上沒有 PowerShell，沒真的跑過；第一次實測是裝完後從新系統跑備份腳本。trans.sh 的 GitHub 備援第一次實測要等下次 Intel 下載失敗時（或手動測）。
-- 編號注意：另有一份未推出的 fix #7 草稿（GRUB 內嵌 early config）也佔了 §10；它若日後要推，須改編為 §14，不能覆蓋本節、§11 或 §12。
+- 編號注意：fix #7 原佔 §10，現已改編為 §14 並於 2026-12-11 推出，不能覆蓋本節、§11 或 §12。
 
 ### 11. DATA 資料槽：重灌時保留，OS 大小用戶自定（2026-12-02，`trans.sh`、`reinstall.sh`；文件 `docs/data-partition.md`）
 
@@ -236,7 +236,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 限制：DATA 之前要留得下 OS＋installer（約 6GB），否則中止（手動建 DATA 時，OS 要比舊 C: 小至少一個 installer 才放得下；放不下就刪掉 DATA 讓腳本重建）。裝完首次開機會把 installer 刪掉、C: 自動 extend 吃到 DATA 起點，所以最終 C: 會比指定的 OS 大約一個 installer（約 5.4GB）。`restore_windows_part_devs`（fix #4 斷點續裝）已改按 label／起始位置找分區，不再寫死 1／2／3／4 號（DATA 手動建在 4 號時 installer 是 5 號，parted 實測確認）。
 - 驅動來源順序改成 DATA 優先：`add_driver_intel_nic()` 先掛 REINSTALL-DATA 找 `intel-nic-driver.zip`（本機，不用網路），沒有才走 GitHub 備援（§10），GitHub 也沒有才走 Intel 原流程。備份腳本（`tools/backup-nic-driver.ps1`）也改成有 DATA 就存 DATA，沒 DATA 才上傳 GitHub——GitHub 變成 DATA 還沒建好之前的橋接，不是主流程。
 - 驗證：`bash -n` 通過（trans.sh、reinstall.sh）；parted 實測 rm 後重建的分區號（DATA=5 時 installer 回 4 號，DATA=4 時 installer 變 5 號）與 awk 位置解析；create_part 邏輯以 stub 測試跑過保留／新建兩路徑（見 `docs/data-partition.md`）。完整安裝實測要等下次重灌。
-- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §14，不能覆蓋 §10、本節或 §12。
+- 編號注意：fix #7 原佔 §10，現已改編為 §14 並於 2026-12-11 推出；不能覆蓋 §10、本節或 §12。
 
 ### 12. 首次開機自動化：語言、FoD、更新、驅動匯出全自動（2026-12-02，`trans.sh`；文件 `docs/first-boot-automation.md`）
 
@@ -248,7 +248,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (d) .msu 不下載、改讀 DATA 槽預放的檔（`X:\updates\`，KB5043080 與 KB5132061，先驗 SHA-256）；兩個都沒放或 SHA 對不上就跳過更新階段、寫 log，不讓首次開機失敗（只缺 KB5043080 時跳過 UPD1、直接裝 KB5132061——2026-12-02 實機驗證可直接裝在 26100.1742 上）。沒網路時語言／FoD 限時重試後跳過，更新與驅動照跑。
 - 下次重灌前準備：建好 DATA 槽、放兩個 .msu（路徑與 SHA 見 `docs/first-boot-automation.md`）、跑一次驅動備份、跑 `reinstall.bat`（`--os-size-gb` 照舊）。
 - 驗證：`bash -n` 通過（trans.sh）；.ps1／.bat 靜態檢查通過（純 ASCII、CRLF、括號平衡）；狀態機邏輯以模擬跑過 13 項檢查（正常流程 2 次重開、沒 .msu 0 次重開、沒網路跳過語言／FoD、KB1 缺檔、KB2 失敗、階段連續失敗 3 次跳過、DONE 後重跑直接退出）。排程工作、RunOnce、Install-Language、DISM、重開接續都沒在真 Windows 跑過，完整實測是下次重灌。
-- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §14，不能覆蓋 §10、§11 或本節。
+- 編號注意：fix #7 原佔 §10，現已改編為 §14 並於 2026-12-11 推出；不能覆蓋 §10、§11 或本節。
 
 ### 13. 重灌前 .msu 自動下載（2026-12-02，`tools/download-updates.ps1`；文件 `docs/first-boot-automation.md`、`docs/data-partition.md`）
 
@@ -257,7 +257,28 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 下載網址來源與驗證：兩個網址取自 Microsoft Update Catalog 下載對話框（catalog.update.microsoft.com 搜 KB 號 → DownloadDialog.aspx），指向微軟 delivery CDN（catalog.sf.dl.delivery.mp.microsoft.com）。KB5043080（533,761,740 bytes）在 VM 上完整下載一次，SHA-256 與已知值一致；KB5132061（4,730,812,571 bytes）以 HTTP range request 驗過總大小一致且伺服器支援續傳（Accept-Ranges: bytes），沒有下載 5GB。網址若失效（微軟改版）要更新腳本開頭的設定，SHA 驗證會讓錯的檔裝不上。
 - 2026-12-02 實機驗證：KB5132061 的 Catalog .msu 可以直接裝在 26100.1742 上，不需要先裝 KB5043080 checkpoint（當天 KB5043080 因 ACL 錯誤失敗，KB5132061 仍成功）。所以 KB5043080 是可選的：腳本先抓它，失敗就警告、跳過、繼續抓 KB5132061；KB5132061 是必要的，抓不到就報錯退出。首次開機自動化的 UPD1→UPD2 順序不變（有 KB5043080 就先裝，沒有就跳過 UPD1、直接裝 KB5132061）。先前「沒有 KB5043080 就裝不上 KB5132061」的說法是錯的。
 - 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、引號成對）；邏輯以模擬跑過（已存在＋SHA 相符→跳過；KB1 下載失敗→警告繼續、結束碼 0；KB2 下載失敗→結束碼 1；SHA 不符→刪檔）。VM 上沒有 PowerShell，.ps1 沒真的跑過；BITS 續傳、Invoke-WebRequest fallback、首次在乾淨目標機跑，都要等下次重灌前實測。
-- 編號注意：fix #7 草稿也佔了 §10（未推出）；它若日後要推，須改編為 §14，不能覆蓋 §10、§11、§12 或本節。
+- 編號注意：fix #7 原佔 §10，現已改編為 §14 並於 2026-12-11 推出；不能覆蓋 §10、§11、§12 或本節。
+
+### 14. GRUB 內嵌 search 設定，不靠寫死的 prefix 找 grub.cfg（2026-12-01，`reinstall.sh`，`install_grub_win()`，僅 EFI）
+
+- 改了什麼：`grub-mkimage` 加 `-c` 內嵌一段開機設定（`$tmp/grub-early.cfg`）：
+  `search --no-floppy --file --set=root /grub.cfg` 再 `configfile /grub.cfg`。
+  內嵌設定先跑，全碟找 grub.cfg；找不到才照舊走 prefix 查找，原行為不變。
+  search／configfile／ntfs／part_gpt 模組本來就已在 `grub_modules` 裡，不用改模組。
+- 為什麼：2026-12-01 正式重灌 192.168.8.32，stage-1 兩次完成、ESP 的
+  grubx64.efi 也在，但重開機進不了安裝環境、最後掉到 `grub>` 命令列。
+  查明是 `grub-probe` 依 Windows 磁碟編號把 prefix 寫死成 `(hd0)`，韌體
+  開機時卻把另一顆 MBR 碟（插在機器上的 USB 碟）排成 hd0、系統碟變成 hd1，
+  GRUB 在錯的碟上找 grub.cfg。拔掉 USB 重開就直接進了安裝環境。
+  內嵌 search 後磁碟順序再怎麼變都找得到，不用再拔 USB、不用手動打 configfile。
+- 驗證：QEMU＋OVMF 開機測試（2026-12-01，VM 上的 GRUB 2.12，模組與腳本
+  相同；測試碟照實機佈局：hd0＝MBR USB 碟、hd1＝GPT 系統碟 ESP＋MSR＋C:、
+  hd2＝MBR 第二顆碟，prefix 故意寫死 `(hd0)/`）。對照組（不內嵌）掉到
+  `grub>` 命令列、45 秒無動作，重現當天故障；修復組有 USB 碟與無 USB 碟
+  兩種情況都找到 grub.cfg、出現選單、自動開機。C: 測試分割區用 FAT32
+  （VM 沒有 loop 裝置寫不進 NTFS；ntfs 模組已內嵌，且 11-27 實機已證明
+  GRUB 讀得到 NTFS 的 C:）。
+- 推出：2026-12-11 阿達拍板推出。Cygwin 下的 stage-1 實際執行未測，需下次重灌驗證。
 
 ### 15. OOBE 全自動跳過：首次開機直接到登入畫面（2026-12-02，`windows.xml`、`trans.sh`）
 
@@ -267,7 +288,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (b) `trans.sh` 的 `modify_windows()` 第 10 步（防禦性備份）：把已替換好的 `/tmp/autounattend.xml` 複製一份到 install.wim 內的 `Windows\Panther\Unattend.xml`。setup.exe 會把 windows.xml 快取到 Panther（內容相同，覆蓋無影響）；若未覆蓋，OOBE 仍會讀到正確設定。只在 `install_windows()` 流程（`/tmp/autounattend.xml` 存在）時執行，`modify_os_on_disk()` 路徑跳過；失敗不中斷安裝（warn 後繼續）。
   (c) 首次開機自動化（§12）不受影響：`SetupComplete.cmd` 在 specialize 結束、OOBE 開始前跑，排程工作 `FirstBootAutomation` 是開機觸發，RunOnce 在首次登入跑；OOBE 跳過後照樣執行，使用者以 root 用 RDP 登入即可。
 - 驗證：兩個 XML 都 well-formed（python ElementTree）；`bash -n` 通過（trans.sh）；DATA 保留檢查第 3249 行未動（`$2+0` 數字比對仍在）；注入邏輯以模擬目錄驗過（檔案確實落在 `Windows\Panther\Unattend.xml`、複本 well-formed）。未實測：OOBE 是否真的跳過、是否直接到登入畫面，需下次重灌實機驗證；若隱私頁仍出現，備案是 specialize 階段預寫隱私登錄值。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），若日後要推用 §14，本節為 §15。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §15。
 
 ### 16. 首次開機進度條：登入時桌面顯示進度（2026-12-02，`tools/first-boot-progress.ps1`、`trans.sh`；文件 `docs/first-boot-automation.md`）
 
@@ -278,7 +299,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (c) `trans.sh` 的 `modify_windows()` 第 9 步之後獨立下載 `tools/first-boot-progress.ps1` 到 C:（grace=true，不放進四個檔的 && 鏈，下載失敗只代表沒有進度條，不影響自動化本身）。
 - 權限與編碼：state.txt／log 由 SYSTEM 寫在 `C:\first-boot-automation\`，目錄繼承 C: 的 ACL（Administrators 完整、Users 可讀），登入的 root（系統管理員）讀得到；UI 讀檔失敗時當作「準備中...」，不閃退。UI 有中文字串，.ps1 用 UTF-8 with BOM 存。
 - 驗證：.ps1 靜態檢查通過（括號平衡、結構檢查）；進度對照以模擬驗過（6 階段→0/17/33/50/67/100%、FOD 子進度、DONE 自動關、無狀態檔 30 分鐘逾時關閉）；trans.sh `bash -n` 通過。VM 上沒有 PowerShell 與真 Windows，.ps1 語法解析、WinForms 視窗實際顯示、重開後再出現、DONE 自動關都要等下次真機重灌驗。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），§15 是 OOBE 全自動跳過，本節為 §16。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，§15 是 OOBE 全自動跳過，本節為 §16。
 
 ### 17. 首次開機自動重開：DISM 回 3010 時自動重開（2026-12-02，`tools/first-boot-setup.ps1`；文件 `docs/first-boot-automation.md`）
 
@@ -289,7 +310,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (c) UPD1（KB5043080）失敗不重開：它的 exit 552 不在 `$RebootExitCodes` 裡，所以還是走 "NEXT"；只有真正要重開的碼（3010／1641）才重開。
   (d) 順手修掉 `Invoke-UpdateStage` 失敗訊息裡誤導的括號（之前 UPD2 失敗也寫「KB5043080 errors are often 'already installed'」）。
 - 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、函數定義與呼叫對照）；狀態機邏輯以 Python 模擬驗過（UPD2 3010 重開 1 次接 DRIVER、UPD1 552 不重開、UPD2 回 0 照樣重開、同一階段重開上限 2 次、狀態寫不進去卡住時重開 2 次後不重開直接往下）。VM 上沒有 PowerShell 與真 Windows，.ps1 語法解析、shutdown 實際重開、重開後排程任務接續都要等下次真機重灌驗。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §17。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §17。
 
 ### 18. 每次開機自動登入 root（2026-12-02，`windows.xml`、`trans.sh`）
 
@@ -299,7 +320,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (b) `trans.sh` 的帳號密碼段：root（一般帳號）分支把 `%autologon_password%` 換成 stage-1 密碼的 base64（跟 `%user_password%` 同一個 `$password_base64`）；Administrator 分支用 xmlstarlet 刪掉 `//x:AutoLogon`（那條路沒有 root 帳號，留著會是壞掉的設定）。
 - 密碼與安全：AutoLogon 的密碼在應答檔裡是 base64（跟 UserAccounts 密碼同一個機制），裝完會快取在 `C:\Windows\Panther\Unattend.xml`（跟 UserAccounts 密碼一樣）。這是自動登入本來就有的特性。密碼不寫進任何 log 或文件，只存在應答檔與 Panther 快取裡。`LogonCount` 不設的風險：Microsoft 文件寫「`LogonCount` must be specified if `AutoLogon` is used」，省略它理論上是每次都登入，但要下次真機重灌驗證才知道是否真的每次都登入；若沒生效，備案是設一個很大的 `LogonCount` 或改用登錄機制（Winlogon `AutoAdminLogon`）。
 - 驗證：windows.xml well-formed（python ElementTree）；替換邏輯以模擬驗過（root 分支：`%autologon_password%` 換成 base64、AutoLogon 保留、AdministratorPassword 刪掉；Administrator 分支：AutoLogon 與 LocalAccounts 都刪掉；替換後 XML 仍 well-formed）；trans.sh `bash -n` 通過。VM 上沒有真 Windows，AutoLogon 是否真的每次開機都登入要等下次真機重灌驗。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §18。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §18。
 
 ### 19. FOD 階段加裝 .NET Framework 3.5 與 SMB 1.0/CIFS（2026-12-02，`tools/first-boot-setup.ps1`、`tools/first-boot-progress.ps1`；文件 `docs/first-boot-automation.md`）
 
@@ -310,7 +331,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (c) FOD 階段現在會回傳 "REBOOT"／"NEXT"：任一 DISM 回 3010／1641（裝好、要重開）時回傳 "REBOOT"，主迴圈用既有的 §17 自動重開機制處理（先存下一階段再重開，同一階段最多重開 2 次）。之前 FOD 不回傳結果，所以 3010 不會觸發重開；NetFx3／SMB 1.0 通常不用重開，但有備無患。
   (d) 進度條 `tools/first-boot-progress.ps1` 的 FOD 子進度從 6 項改成 8 項（6 個語言功能＋2 個選用功能），`"[FOD] OK:"` 照數。
 - 驗證：.ps1 靜態檢查通過（純 ASCII、CRLF、括號平衡、函數定義與呼叫對照）；FOD 邏輯以 Python 模擬驗過（6 功能＋2 特徵全成功、NetFx3 下載失敗跳過不卡住、任一回 3010 觸發重開、重開上限 2 次）。VM 上沒有 PowerShell 與真 Windows，DISM 實際安裝、進度條 8 項計數都要等下次真機重灌驗。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §19（auto-login 已佔 §18）。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §19（auto-login 已佔 §18）。
 
 ### 20. 桌面圖示 5 項全顯示＋關閉 Windows Defender 防火牆＋開始功能表 5 項全關（2026-12-02，`windows-custom-setup.bat`、`tools/first-boot-logon.ps1`）
 
@@ -322,7 +343,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 為什麼放這裡：桌面圖示與防火牆放在 `windows-custom-setup.bat`（首次開機、SYSTEM 身分、SetupComplete、首次登入之前跑）。防火牆是系統層級設定，SYSTEM 就能改；桌面圖示是 HKCU 設定，但這裡寫的是 Default 使用者的登錄檔（`reg load HKU\DefaultUser`），新帳號（root）首次登入時從 Default 繼承，所以第一次出現的桌面 5 個圖示就都在，不用等登入後再改、不用重整 Explorer、不用登出再登入（沿用檔案裡原本就有的「本機」圖示那一行）。開始功能表也是 HKCU 設定，但它是登入後才要套用的使用者偏好，放在 `first-boot-logon.ps1`（RunOnce、登入的使用者身分），在語言檢查之前就先跑（冪等，語言已是繁中時也會跑；語言還沒裝好重掛 RunOnce 時下次登入再跑一次也沒關係）。沒有動 `first-boot-setup.ps1` 的狀態機、沒有動進度條（跟 FoD §19 不衝突）。
 - 安全提醒：關防火牆是阿達明確指定的（截圖為證），不是預設建議；關防火牆會降低防護，只在區網內用。沒有動 Defender 防毒（即時保護、WinDefend 服務）——那條線 2026-12-02 已結案不做了。
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF＋開頭 chcp 65001（本檔既有慣例，中文只在 REM 註解與既有的登錄值字串裡，新增的執行命令全是 ASCII）；netsh 語法已對 Microsoft Learn 文件核對；5 個桌面圖示 GUID 已核對；.ps1 維持純 ASCII＋CRLF，括號平衡，`Set-StartMenuSettings` 有定義且有呼叫，8 個值每一個都有寫入與失敗寫 log 的路徑。VM 上沒有真 Windows，桌面圖示真的出現、防火牆真的關閉、開始功能表 5 項真的全關要等下次真機重灌驗。驗證方法：桌面看 5 個圖示在不在；控制台 → Windows Defender 防火牆 → 自訂設定，兩邊都應顯示「關閉」，或跑 `netsh advfirewall show allprofiles state`；設定 → 個人化 → 開始，5 項都應是關閉。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §20（§18 auto-login、§19 FoD 已推）。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §20（§18 auto-login、§19 FoD 已推）。
 
 ### 21. 工作列＋通知設定＋PowerShell 5.1 捷徑修復（2026-12-02，`tools/first-boot-logon.ps1`；文件 `docs/first-boot-automation.md`）
 
@@ -334,7 +355,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 為什麼放這裡：這 8 項（工作列 4、通知 3、捷徑 1）都是 HKCU／登入的使用者設定，放在 `first-boot-logon.ps1`（RunOnce、登入的使用者身分），在語言檢查之前、開始功能表設定之後就先跑（冪等，語言還沒裝好重掛 RunOnce 時下次登入再跑一次也沒關係）。每個值都有 try/catch，失敗寫 log 警告、跳過繼續，不會卡住。
 - 登錄值查證：每個值都對兩個以上獨立來源核對過。搜尋 `SearchboxTaskbarMode`：0=隱藏、1=僅圖示、2=搜尋方塊、3=圖示加標籤（ElevenForum、PureInfoTech、geekrewind；2 與 3 的順序有一個來源寫反，但「僅圖示=1」全部一致）。工作檢視 `ShowTaskViewButton`：0=隱藏、1=顯示（NinjaOne、geekrewind、MajorGeeks、askvg）。Widgets `TaskbarDa`：0=隱藏、1=顯示（Setup Foundry、askvg、kapilarya、itechguides）；隱藏按鈕後 Widgets 的徽章通知與公告也不會出現在工作列（Setup Foundry）；Widgets 面板裡自己的「在工作列上顯示公告」沒有登錄值可寫（NinjaOne），所以不設——按鈕藏起來就看不到徽章與公告了。對齊 `TaskbarAl`：0=靠左、1=置中（PowerShell Gallery、geekrewind、BleepingComputer）。通知 `ToastEnabled`：0=關、1=開（ElevenForum、PureInfoTech、Winaero）。請勿打擾 `NOC_GLOBAL_SETTING_TOASTS_ENABLED`：0 是把 toast 橫幅關掉、就是請勿打擾的效果（橫幅與音效壓住、通知仍進通知中心），1 是開回來（dellenny、m3datarecovery、WindowsDeveloperConfig README 明寫「Toast notifications off (Do Not Disturb)」就是這個值）。注意：請勿打擾開的值是 0，跟通知關一樣是 0、但鍵不同；舊的 QuietHours 鍵沒用（那是管自動規則的，不是主開關）。自動播放 `Windows.SystemToast.AutoPlay`＋`Enabled`=0（My Digital Life 論壇列出各通知寄件者的子鍵；thewindowsclub 確認每個應用程式的 Enabled DWORD 機制）。
 - 驗證：.ps1 維持純 ASCII＋CRLF（209 行，0 個非 ASCII），括號平衡，三個函數都有定義且有呼叫，7 個工作列／通知值與捷徑建立都有寫入與失敗寫 log 的路徑；邏輯以 Python 模擬驗過（7 值解析、呼叫順序、冪等）。VM 上沒有 PowerShell 與真 Windows，工作列與通知真的變成截圖的樣子、PowerShell 捷徑真的出現要等下次真機重灌驗。驗證方法：設定 → 個人化 → 工作列（搜尋僅圖示、工作檢視關、Widgets 關、靠左）；設定 → 系統 → 通知（通知關、請勿打擾開、自動播放關）；開始功能表點 Windows PowerShell 5.1 能打開。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §21。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §21。
 
 ### 22. 一鍵備妥＋重灌：執行一個檔案就完成備份、建 DATA、放 .msu 再跑 reinstall.bat（2026-12-02，`tools/prepare-and-reinstall.bat`、`tools/build-data-partition.ps1`、`tools/get-iso-link.ps1`、`tools/download-updates.ps1`；文件 `docs/prepare-and-reinstall.md`）
 
@@ -350,7 +371,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 `::` 註解、沒有 IF／FOR 區塊內的 echo 裸括號（2026-12-01 v8 的教訓，逐行檢查過）；.ps1 維持純 ASCII＋CRLF、括號平衡；.bat 的流程以靜態檢查驗過（每步的呼叫、參數、失敗停下邏輯）。VM 上沒有真 Windows，diskpart／Resize-Partition 實際切分區、reinstall.bat 實際跑要等下次真機驗。
 - 2026-12-03 真機首跑抓到一個 bug：OS 大小驗證 `echo %OS_SIZE% | findstr` 因為 `|` 前有空格，echo 會多輸出一個尾端空格，`^[0-9][0-9]*$` 永遠對不上，連合法的 150 都被判無效。已修正：`|` 前的空格拿掉（`echo %OS_SIZE%| findstr`），驗過 150 通過、非數字仍擋下。
 - 2026-12-03 真機首跑抓到第二個問題：磁碟是全新的、最後一顆 D: 是空的（73GB），OS 150GB 要求 DATA 從 159,941 MiB 起，D: 起點在 154,000 MiB 左右、橫跨 DATA 起點，腳本照原設計把它縮小到只剩 5.88GB，旁邊再建 67.3GB 的 DATA，留下一個沒用的小 D:。已修正：縮小之前先檢查，空的（已用 <= 100 MiB）就直接刪掉它、不要縮成小 stub，DATA 照樣從要求的起點建；有資料的才縮小。這個修正只動 build-data-partition.ps1。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §22。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §22。
 
 ### 23. 保留最後一顆分區同時建 DATA：`-PreserveLast` 模式＋內容備份進 DATA（2026-12-03，`tools/build-data-partition.ps1`、`tools/prepare-and-reinstall.bat`、新增 `tools/backup-preserved-d.ps1`；文件 `docs/prepare-and-reinstall.md`）
 
@@ -362,7 +383,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (c) `tools/prepare-and-reinstall.bat`：問 OS 大小之後再問要不要保留最後一顆分區（預設 N），選保留時呼叫建 DATA 腳本加 `-PreserveLast`；建 DATA 成功後、跑 reinstall.bat 之前，新增保留備份步驟（kit 一定複製，整顆保留磁碟再問一次、預設不複製），完成後印警告「trans.sh 會刪掉保留分區，檔案已備份在 DATA:\preserved-D\，重灌後從 DATA 取回」。備份失敗就停、不跑 reinstall.bat（新增 `:fail_preserve`）。總指揮的必要檔案檢查也加上 `backup-preserved-d.ps1`。
   (d) 文件 `docs/prepare-and-reinstall.md`：流程表加 1b 步驟、建 DATA 一節加保留模式說明、trans.sh 會刪保留分區的警告、DATA 有用最小值 5GB、幾何可行條件（保留分區到不到碟尾才是分界線，不是 OS 大小）。
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 `::` 註解、沒有 IF／FOR 區塊內的 echo 裸括號；.ps1 維持純 ASCII＋CRLF、括號平衡；preserve 判斷以假數字模擬驗過（240GB 碟、D: 到碟尾時正確 Fail 並報出 7,047／11,023 MiB 缺口；500GB 碟、D: 之後有 247,956 MiB 時正確建 DATA，起點 228,881 MiB）。VM 上沒有真 Windows，實際切分區、robocopy 備份、重灌要等下次真機驗。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §23。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §23。
 
 
 
@@ -376,7 +397,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 失敗處理：Unattend.xml 找不到、讀不到、密碼解不開（Value 缺失或後綴對不上）、建立失敗、加群組失敗，全部只寫 log、不擋後面流程、不影響首次開機自動化（語言／FoD／更新／驅動照跑）。Log 在 `C:\first-boot-automation\create-user-account.log`。腳本跑完自行刪除（跟 `windows-custom-setup.bat` 同一個慣例），log 留著。
 - 注意：這次正在跑的重灌（2026-12-03，stage-1 剛輸入 root）也可能吃到新版——trans.sh 下載首次開機腳本是在安裝環境裡、stage-1 之後；推得夠快就吃得到，吃不到也沒關係（下次重灌一定吃得到，帳號手動建即可）。
 - 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡；解碼邏輯以假 Unattend.xml 模擬驗過（AutoLogon／LocalAccount／AdministratorPassword 三種 Value、密碼本身以 Password 結尾、Value 缺失、base64 損壞，全部正確；模擬的 log 輸出裡沒有出現密碼）。VM 上沒有 PowerShell 與真 Windows，實際建立帳號、加群組、首次登入要等下次真機重灌驗。驗證方法：裝完登入畫面應有 `user` 帳號可選，用 root 的密碼能登入；`net localgroup Administrators` 應列出 `user`。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §24。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §24。
 - 補註（§25，2026-12-03）：本節寫的「登入畫面除了 root 還有 user」已被 §25 取代——首次開機改完自動登入、刪掉 root 後，登入畫面只剩 user（自動登入）與 Administrator 可選，root 不在了。
 
 ### 25. 首次開機刪掉 root、自動登入改成 user：Windows 只留 user＋Administrator 兩個帳號（2026-12-03，`tools/create-user-account.ps1`、`windows-custom-setup.bat`；文件 `docs/first-boot-automation.md`）
@@ -389,7 +410,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 失敗處理：建 user 失敗、改自動登入失敗、刪 root 失敗，全部只寫 log、不擋後面流程（語言／FoD／更新／驅動照跑），結束碼永遠 0。Log 跟 §24 同一個檔案 `C:\first-boot-automation\create-user-account.log`。密碼絕不寫 log、不印螢幕（log 行已逐行檢查過，沒有任何一行引用密碼變數）。
 - 注意：root 的使用者設定檔資料夾（`C:\Users\root`）刪帳號時不會一起刪；不過首次登入還沒發生過、設定檔還沒建立，所以正常情況下根本沒有這個資料夾，不用另外清。
 - 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡（三種算法都對得上）；邏輯以 Python 模擬驗過 10 個情境（正常流程、user 已存在、user 不在群組、沒密碼、登錄寫入失敗、DefaultPassword 缺失且無密碼可補、root 不存在、DefaultPassword 缺失但密碼可補、重跑冪等、自動登入本來就是 user），全部正確；模擬的 log 輸出裡沒有出現密碼。VM 上沒有 PowerShell 與真 Windows，實際建帳號、改自動登入、刪 root、重開機自動登入 user 要等下次真機重灌驗。驗證方法：裝完 `net user` 應只列出 user 和 Administrator（root 不在）；重開機應直接自動登入 user，不會跳回登入畫面；`net localgroup Administrators` 應列出 user。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §25。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §25。
 - 補註（§26，2026-12-03）：本節寫死的 `user`／`root` 現在由 stage-1 問到的 RDP／SSH 使用者名稱決定（預設不變），見 §26。
 
 ### 26. stage-1 一次問兩個使用者名稱：SSH Username＋RDP Username（RDP 名稱可自訂）（2026-12-03，`reinstall.sh`、`trans.sh`、`tools/create-user-account.ps1`；文件 `docs/first-boot-automation.md`）
@@ -401,7 +422,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (c) `tools/create-user-account.ps1`：開頭讀設定檔（沒有、讀不到或名字不合法就用預設 `user`／`root`，跟 §25 之前的行為完全一樣）；名字驗證跟 reinstall.sh 同一套規則（不為空、不是 `none`、不用 `/ \ [ ] : | < > + = ; , ? * % @`）。兩個名字相同時只建一個帳號、不刪（刪了就沒帳號了）；SSH 帳號是內建 Administrator 時不刪（內建帳號刪不掉，也是備援帳號）。其餘流程不變（建 RDP 帳號 → 自動登入改成它 → 刪 SSH 帳號，三重檢查照舊）。
 - 向後相容：舊版流程（沒有設定檔、或 `--username` 只給一個）全部照舊：設定檔缺失就預設 `user`／`root`；RDP 沒問到就預設 `user`。`windows-custom-setup.bat` 不用改（照樣不帶參數呼叫腳本）；`windows.xml` 不用改（RDP 帳號還是首次開機建，不是安裝時建）。`create-user-account.ps1` 跑完照樣自行刪除，log 照舊。
 - 驗證：.sh 用 `bash -n` 過語法、.ps1 維持純 ASCII＋CRLF、括號平衡；提示邏輯與設定檔讀取／防呆邏輯以模擬驗過（預設值、留空、只給 `--username`、只給 `--rdp-username`、兩個名字相同、SSH 是 administrator、設定檔缺失／損壞／名字不合法，全部正確；模擬的 log 輸出裡沒有出現密碼）。VM 上沒有 PowerShell 與真 Windows，實際問兩個名字、建自訂名稱帳號、刪 SSH 帳號、重開機自動登入 RDP 帳號要等下次真機重灌驗。驗證方法：下次重灌時 stage-1 應問 SSH Username 與 RDP Username；裝完 `net user` 應只列出自訂的 RDP 帳號和 Administrator（SSH 帳號已刪）；重開機應直接自動登入 RDP 帳號。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §26。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §26。
 
 ### 27. OOBE 跳過補洞：oobeSystem 加 International-Core，地區與鍵盤頁不再出現（2026-12-03，`windows.xml`）
 
@@ -409,7 +430,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 改了什麼：`windows.xml` 的 oobeSystem 加 `Microsoft-Windows-International-Core` 元件（跟 windowsPE 的 `Microsoft-Windows-International-Core-WinPE` 同一個寫法），四個值都用 `%locale%`：`InputLocale`、`SystemLocale`、`UILanguage`、`UserLocale`。trans.sh 本來就會把全部 `%locale%` 替換成映像的 Default Language（第 8770、8778 行，`locale=$(get_selected_image_prop 'Default Language')` 加 sed），所以不用改 trans.sh，地區與鍵盤頁都會被跳過。§15 的五個 Hide 設定不動（它們是對的，只是管不到這兩頁）。
 - 注意：地區預設是映像的 Default Language（en-US IoT LTSC 映像就是 en-US），不是台灣；首次開機自動化（§12）裝好語言包後會把顯示語言與地區改成 zh-TW，最終狀態不變。其他 OOBE 頁面（隱私、帳號、WiFi）還沒驗證過，下次重灌要從頭確認 OOBE 是否真的全跳過。
 - 驗證：XML well-formed（python ElementTree）；`%locale%` 替換成 en-US 與 zh-TW 後都 well-formed；oobeSystem 現在有 International-Core 與 Shell-Setup 兩個元件，五個 Hide 設定原封不動。VM 上沒有真 Windows，OOBE 是否真的全跳過要等下次真機重灌驗。驗證方法：下次重灌後首次開機應直接到登入畫面，不出現國家／地區、鍵盤、隱私、帳號、WiFi 任何一頁。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §27。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §27。
 
 ### 28. 首次開機讀密碼改走 Winlogon DefaultPassword＋.pw 檔：Panther 的密碼會被 setup 清掉（2026-12-04，`tools/create-user-account.ps1`、`trans.sh`、`windows.xml`；文件 `docs/first-boot-automation.md`）
 
@@ -420,7 +441,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (c) `windows.xml` 註解修正：AutoLogon 那段本來寫「裝完會快取在 Panther」，改成寫明 setup 會清掉 Panther 的密碼、改走 DefaultPassword／.pw 檔（功能不變，只改註解）。
 - 安全門不變：三個來源都讀不到可用密碼時，不建帳號、不刪 SSH 帳號，只寫 log（log 行寫明試過哪三個來源）。密碼還是不寫 log、不印螢幕、不留檔案。
 - 驗證：.ps1 維持純 ASCII＋CRLF、括號平衡；解碼邏輯以 Python 模擬驗過（Password 後綴、AdministratorPassword 後綴、無後綴、Value 缺失、base64 損壞、密碼本身以 Password 結尾，全部正確；模擬的 log 輸出裡沒有出現密碼）。trans.sh 用 bash -n 過語法；windows.xml 用 python ElementTree 驗過 well-formed。VM 上沒有 PowerShell 與真 Windows，實際讀密碼、建 user、改自動登入、刪 root 要等下次真機重灌驗。驗證方法：裝完 net user 應只列出 user 和 Administrator（root 不在）；create-user-account.log 應寫從 Winlogon DefaultPassword 讀到密碼；C: 根目錄不應留下 create-user-account.pw。
-- 編號注意：§14 留給 fix #7 草稿（GRUB 內嵌 early config），本節為 §28。
+- 編號注意：§14 為 fix #7（GRUB 內嵌 early config），已於 2026-12-11 推出，本節為 §28。
 
 ## 使用方式
 
