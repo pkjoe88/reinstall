@@ -457,6 +457,7 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
   (b) 新增 `tools/prepare-and-reinstall-gui.bat`（純 ASCII＋CRLF，雙擊啟動器）：只做一件事，用 PowerShell 啟動 GUI；GUI 啟動失敗時 pause 讓錯誤停在畫面上。
   (c) `tools/prepare-and-reinstall.bat` 接受命令列參數：`prepare-and-reinstall.bat [OS 大小] [保留 Y/N] [整碟 Y/N]`，合法就跳過提問直接跑；參數不合法（不是數字、小於 40、不是 Y/N、OS 大到 DATA 沒空間）時改回提問，不會卡在無限重問（每個參數只用一次、用過就清掉）。不帶參數時行為跟以前完全相同。流程本身不變：GUI 只是把選好的值傳給 .bat，建 DATA、備份、抓 .msu、生 ISO 連結、跑 reinstall.bat 還是 .bat 在做。
   (d) GUI 不跑流程、不接 stdin：按開始後，GUI 在一個另外開的黑色命令視窗裡跑 .bat，stage-1 問 root 密碼時在那邊輸入，詳細輸出也在那邊；GUI 視窗每 0.5 秒讀 `prepare-and-reinstall.log` 顯示步驟摘要，.bat 結束時顯示結束碼。關掉 GUI 視窗不會停掉命令視窗裡的流程。
+  (e) EXE 版（2026-12-11 稍晚，阿達問「就不能直接就是 EXE 檔？」）：同一個 .ps1 用 PS2EXE 編成 `tools\prepare-and-reinstall-gui.exe`（-noConsole、-requireAdmin），再用 `D:\opencode\sign-all.ps1` 簽名；.ps1 加上 entryPath 判斷（編成 EXE 時 $PSCommandPath 不一定指到 EXE，改走目前處理程序的映像檔路徑找 tools 目錄；提權重啟時 EXE 直接重啟自己）。EXE 只是入口，流程還是 .bat 在跑，旁邊的 .ps1 腳本都要留著。EXE 是二進位檔，push_files 推不上去，fork 上只有原始碼；EXE 在公司電腦編好、簽好之後放進 kit zip。
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 IF／FOR 區塊內的 echo；參數流程以模擬驗過 8 種組合（合法跳過提問、三種不合法都改回提問、OS 220GB 正確因 DATA 沒空間退回重問）；.ps1 括號平衡、沒有 PowerShell 7 才有的語法、預估公式與 .bat 相同（碟 228,937 MiB、OS 150GB 算出 DATA 68,996 MiB，跟 2026-12-11 真機跑的數字一致）。VM 上沒有 Windows 桌面，GUI 視窗本身沒跑起來測過；第一次真機使用就是 2026-12-11 這次重灌（阿達停掉 cmd 那輪、改用 GUI 跑）。
 - 注意：之前列為 §30 候選的四項（KB5132061 裝了 UBR 不變、首次開機語言覆寫空白、SMB1Protocol 逾時、DRIVER log 空白結束碼）仍暫緩、不在本節，等阿達重開再編號。
 

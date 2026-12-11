@@ -28,9 +28,10 @@ tools\prepare-and-reinstall.bat
 
 ## GUI 版
 
-不想在命令視窗一問一答時，雙擊 `tools\prepare-and-reinstall-gui.bat`：
-它會啟動 `tools\prepare-and-reinstall-gui.ps1`（WinForms 視窗，Windows
-內建，不用另外裝東西）。視窗上顯示系統碟大小、最後一顆分區、未配置
+不想在命令視窗一問一答時，雙擊 `tools\prepare-and-reinstall-gui.exe`
+（已簽名，會跳 UAC 要求系統管理員身分；EXE 是
+`prepare-and-reinstall-gui.ps1` 用 PS2EXE 編出來的，原始碼在 fork 上，
+啟動器 `prepare-and-reinstall-gui.bat` 留著當備援）。視窗上顯示系統碟大小、最後一顆分區、未配置
 空間；OS 大小用數字框選（邊選邊算出預估 DATA 大小，跟 §29 同一個公式）；
 保留分區用勾選的（勾了才出現「整顆保留磁碟一起複製」的選項）。按
 「開始備妥＋重灌」後，GUI 把選好的值當參數傳給

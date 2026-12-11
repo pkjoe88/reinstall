@@ -16,7 +16,13 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$script:toolsDir = Split-Path -Parent $PSCommandPath
+$script:entryPath = $PSCommandPath
+if ([string]::IsNullOrEmpty($script:entryPath) -or -not (Test-Path $script:entryPath)) {
+    # Compiled to an EXE with PS2EXE, $PSCommandPath may not point at the
+    # EXE; the current process image is the EXE itself.
+    $script:entryPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+}
+$script:toolsDir = Split-Path -Parent $script:entryPath
 $script:batPath = Join-Path $script:toolsDir "prepare-and-reinstall.bat"
 $script:logPath = Join-Path $script:toolsDir "prepare-and-reinstall.log"
 $script:proc = $null
@@ -34,7 +40,11 @@ if (-not $script:isAdmin) {
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question)
     if ($answer -eq [System.Windows.Forms.DialogResult]::Yes) {
-        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+        if ($script:entryPath -like "*.exe") {
+            Start-Process -FilePath $script:entryPath -Verb RunAs
+        } else {
+            Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$script:entryPath`""
+        }
     }
     exit
 }
