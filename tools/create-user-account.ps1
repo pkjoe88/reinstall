@@ -60,9 +60,19 @@
 #
 # Order (each step verifies before the next one runs):
 #   A. Make sure the RDP account exists and is in Administrators.
-#   B. Switch Winlogon auto-logon to the RDP account (DefaultUserName,
-#      DefaultPassword left alone unless missing, AutoAdminLogon=1),
-#      and verify DefaultUserName reads back as the RDP account.
+#   B. Switch Winlogon auto-logon to the RDP account: store the
+#      password as an LSA secret named "DefaultPassword" (section 32;
+#      the netplwiz / Sysinternals Autologon method), set
+#      DefaultUserName and AutoAdminLogon=1, delete any plaintext
+#      DefaultPassword registry value, and verify DefaultUserName and
+#      AutoAdminLogon read back. The secret is read back and compared
+#      inside the C# helper; the password never returns to PowerShell.
+#      Why not plaintext: OOBE clears the AutoLogon registry values
+#      after first logon (verified live 2026-12-12: values set and
+#      verified at SetupComplete were empty after OOBE), so plaintext
+#      auto-logon did not survive. The LSA secret is not cleared by
+#      OOBE; first-boot-logon.ps1 re-asserts the two registry values
+#      at first logon.
 #   C. Delete the SSH account -- only if A and B both verified. If the
 #      RDP account is not ready or auto-logon still points at the SSH
 #      account, the SSH account is left alone (better an extra account
@@ -291,6 +301,134 @@ function Read-AccountConfig {
     Write-Log ("create-user-account: using account={0}, ssh account={1}" -f $script:AccountName, $script:RootAccountName)
 }
 
+function Set-AutoLogonSecret {
+    # Store the auto-logon password as an LSA secret named
+    # "DefaultPassword" (the netplwiz / Sysinternals Autologon
+    # method; CHANGES.md section 32). Winlogon reads the secret when
+    # AutoAdminLogon=1 and no plaintext DefaultPassword registry value
+    # exists. Returns 0 on success (stored and read back verified
+    # inside the C# helper; the password never comes back into
+    # PowerShell), a positive Win32 error code on API failure, or -1
+    # when the read-back does not match or the helper cannot run.
+    # LSA_UNICODE_STRING lengths are in bytes: Length excludes the
+    # null terminator, MaximumLength includes it.
+    param([string]$Password)
+    if ([string]::IsNullOrEmpty($Password)) { return -1 }
+    try {
+        if (-not ("ReinstallLsaSecret" -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ReinstallLsaSecret
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LSA_UNICODE_STRING
+    {
+        public ushort Length;        // bytes, excluding null terminator
+        public ushort MaximumLength; // bytes, including null terminator
+        public IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LSA_OBJECT_ATTRIBUTES
+    {
+        public int Length;
+        public IntPtr RootDirectory;
+        public IntPtr ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor;
+        public IntPtr SecurityQualityOfService;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint LsaOpenPolicy(ref LSA_UNICODE_STRING SystemName, ref LSA_OBJECT_ATTRIBUTES ObjectAttributes, uint DesiredAccess, out IntPtr PolicyHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint LsaStorePrivateData(IntPtr PolicyHandle, ref LSA_UNICODE_STRING KeyName, ref LSA_UNICODE_STRING PrivateData);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint LsaRetrievePrivateData(IntPtr PolicyHandle, ref LSA_UNICODE_STRING KeyName, out IntPtr PrivateData);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaFreeMemory(IntPtr Buffer);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaClose(IntPtr PolicyHandle);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaNtStatusToWinError(uint Status);
+
+    private const uint POLICY_GET_PRIVATE_INFORMATION = 0x00000004;
+    private const uint POLICY_CREATE_SECRET = 0x00000020;
+
+    private static LSA_UNICODE_STRING InitString(string s)
+    {
+        LSA_UNICODE_STRING u = new LSA_UNICODE_STRING();
+        u.Buffer = Marshal.StringToHGlobalUni(s);
+        u.Length = (ushort)(s.Length * 2);
+        u.MaximumLength = (ushort)((s.Length + 1) * 2);
+        return u;
+    }
+
+    private static void FreeString(ref LSA_UNICODE_STRING u)
+    {
+        if (u.Buffer != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(u.Buffer);
+            u.Buffer = IntPtr.Zero;
+        }
+    }
+
+    // Returns 0 when the secret was stored and read back identical,
+    // a positive Win32 error code on API failure, -1 on mismatch.
+    public static int StoreAndVerify(string key, string value)
+    {
+        LSA_OBJECT_ATTRIBUTES oa = new LSA_OBJECT_ATTRIBUTES();
+        oa.Length = Marshal.SizeOf(oa);
+        LSA_UNICODE_STRING systemName = new LSA_UNICODE_STRING(); // local system
+        IntPtr policy;
+        uint status = LsaOpenPolicy(ref systemName, ref oa,
+            POLICY_CREATE_SECRET | POLICY_GET_PRIVATE_INFORMATION, out policy);
+        if (status != 0) return (int)LsaNtStatusToWinError(status);
+        LSA_UNICODE_STRING keyName = InitString(key);
+        LSA_UNICODE_STRING data = InitString(value);
+        try
+        {
+            status = LsaStorePrivateData(policy, ref keyName, ref data);
+            if (status != 0) return (int)LsaNtStatusToWinError(status);
+            IntPtr retrieved;
+            status = LsaRetrievePrivateData(policy, ref keyName, out retrieved);
+            if (status != 0) return (int)LsaNtStatusToWinError(status);
+            try
+            {
+                LSA_UNICODE_STRING r = (LSA_UNICODE_STRING)Marshal.PtrToStructure(retrieved, typeof(LSA_UNICODE_STRING));
+                string roundTrip = Marshal.PtrToStringUni(r.Buffer, r.Length / 2);
+                if (roundTrip != null) roundTrip = roundTrip.TrimEnd('\0');
+                return (roundTrip == value) ? 0 : -1;
+            }
+            finally
+            {
+                LsaFreeMemory(retrieved);
+            }
+        }
+        finally
+        {
+            FreeString(ref keyName);
+            FreeString(ref data);
+            LsaClose(policy);
+        }
+    }
+}
+'@ -ErrorAction Stop
+        }
+        return [ReinstallLsaSecret]::StoreAndVerify("DefaultPassword", $Password)
+    } catch {
+        Write-Log ("create-user-account: LSA secret helper failed: {0}" -f $_.Exception.Message)
+        return -1
+    }
+}
+
 try {
     if (-not (Test-Path $LogDir)) {
         New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
@@ -362,35 +500,49 @@ try {
             if (-not (Test-Path $WinlogonPath)) {
                 New-Item -Path $WinlogonPath -Force -ErrorAction Stop | Out-Null
             }
-            $currentUser = $null
-            try { $currentUser = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $currentUser = $null }
-            if ($currentUser -ne $AccountName) {
-                Set-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -Value $AccountName -Type String -ErrorAction Stop
-                Write-Log "create-user-account: auto-logon DefaultUserName set to $AccountName"
+            # Read the password BEFORE touching the registry values:
+            # the primary source is the plaintext DefaultPassword setup
+            # wrote for the SSH account auto-logon, and this phase
+            # deletes that value once the password is in the LSA secret.
+            $pw2 = Get-RootPassword
+            if ($null -eq $pw2) {
+                Write-Log "create-user-account: password not available, cannot set auto-logon, will not delete ssh account"
             } else {
-                Write-Log "create-user-account: auto-logon DefaultUserName already $AccountName"
-            }
-            $currentPass = $null
-            try { $currentPass = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultPassword" -ErrorAction Stop).DefaultPassword } catch { $currentPass = $null }
-            if ([string]::IsNullOrEmpty($currentPass)) {
-                $pw2 = Get-RootPassword
-                if ($null -eq $pw2) {
-                    Write-Log "create-user-account: auto-logon DefaultPassword missing and password not available, will not delete ssh account"
+                $secretStatus = Set-AutoLogonSecret -Password $pw2
+                if ($secretStatus -ne 0) {
+                    Write-Log ("create-user-account: storing auto-logon password as LSA secret failed (status {0}), will not delete ssh account" -f $secretStatus)
                 } else {
-                    Set-ItemProperty -Path $WinlogonPath -Name "DefaultPassword" -Value $pw2 -Type String -ErrorAction Stop
-                    Write-Log "create-user-account: auto-logon DefaultPassword set (value not logged)"
+                    Write-Log "create-user-account: auto-logon password stored as LSA secret (value not logged)"
+                    $currentUser = $null
+                    try { $currentUser = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $currentUser = $null }
+                    if ($currentUser -ne $AccountName) {
+                        Set-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -Value $AccountName -Type String -ErrorAction Stop
+                        Write-Log "create-user-account: auto-logon DefaultUserName set to $AccountName"
+                    } else {
+                        Write-Log "create-user-account: auto-logon DefaultUserName already $AccountName"
+                    }
+                    # No plaintext password in the registry: Winlogon
+                    # reads the LSA secret when DefaultPassword is
+                    # absent. Delete the value setup wrote for the SSH
+                    # account (section 32).
+                    try {
+                        Remove-ItemProperty -Path $WinlogonPath -Name "DefaultPassword" -ErrorAction Stop
+                        Write-Log "create-user-account: plaintext DefaultPassword registry value removed"
+                    } catch {
+                        Write-Log "create-user-account: no plaintext DefaultPassword registry value to remove"
+                    }
+                    Set-ItemProperty -Path $WinlogonPath -Name "AutoAdminLogon" -Value "1" -Type String -ErrorAction Stop
+                    $verifyUser = $null
+                    $verifyAuto = $null
+                    try { $verifyUser = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $verifyUser = $null }
+                    try { $verifyAuto = (Get-ItemProperty -Path $WinlogonPath -Name "AutoAdminLogon" -ErrorAction Stop).AutoAdminLogon } catch { $verifyAuto = $null }
+                    if (($verifyUser -eq $AccountName) -and ($verifyAuto -eq "1")) {
+                        Write-Log "create-user-account: auto-logon verified (user=$AccountName, password in LSA secret)"
+                        $autologonSwitched = $true
+                    } else {
+                        Write-Log "create-user-account: auto-logon verify failed, will not delete root"
+                    }
                 }
-            }
-            Set-ItemProperty -Path $WinlogonPath -Name "AutoAdminLogon" -Value "1" -Type String -ErrorAction Stop
-            $verifyUser = $null
-            $verifyPass = $null
-            try { $verifyUser = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $verifyUser = $null }
-            try { $verifyPass = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultPassword" -ErrorAction Stop).DefaultPassword } catch { $verifyPass = $null }
-            if (($verifyUser -eq $AccountName) -and (-not [string]::IsNullOrEmpty($verifyPass))) {
-                Write-Log "create-user-account: auto-logon verified (user=$AccountName, password present)"
-                $autologonSwitched = $true
-            } else {
-                Write-Log "create-user-account: auto-logon verify failed, will not delete root"
             }
         } catch {
             Write-Log ("create-user-account: failed to switch auto-logon: {0}" -f $_.Exception.Message)

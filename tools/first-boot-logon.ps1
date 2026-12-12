@@ -1,5 +1,8 @@
 # first-boot-logon.ps1
-# Sets the logging-on user's display language to zh-TW, turns off
+# Re-asserts the Winlogon auto-logon registry values (section 32:
+# OOBE clears them after first logon; the password is an LSA secret
+# and survives), sets the logging-on user's display language to
+# zh-TW, turns off
 # the 5 Start menu switches (Personalization > Start), sets the
 # taskbar (Search icon only, Task view off, Widgets off, left
 # aligned) and notification switches (notifications off, Do Not
@@ -155,6 +158,50 @@ function Repair-PowerShellShortcut {
     }
 }
 
+# Auto-logon registry values (CHANGES.md section 32). OOBE clears the
+# Winlogon AutoLogon registry values after first logon, so the values
+# create-user-account.ps1 set at SetupComplete do not survive. The
+# password itself is an LSA secret (not cleared by OOBE); only the
+# two registry values need re-asserting here, at first logon. The
+# account name comes from C:\create-user-account.conf (written by
+# trans.sh), falling back to "user" when the file or the value is
+# missing or invalid. Writing HKLM needs an administrator token: the
+# RDP account is in Administrators and UAC is off (EnableLUA=0), so
+# this normally succeeds; a failure is logged and skipped, never
+# blocking the display-language work below. Idempotent: values that
+# are already correct are left alone.
+function Set-AutoLogonRegistry {
+    try {
+        $accountName = "user"
+        $configPath = "$env:SystemDrive\create-user-account.conf"
+        if (Test-Path -LiteralPath $configPath) {
+            foreach ($line in (Get-Content -LiteralPath $configPath -ErrorAction Stop)) {
+                $line = $line.Trim()
+                if ($line.StartsWith("RDP_USERNAME=")) {
+                    $candidate = $line.Substring("RDP_USERNAME=".Length).Trim()
+                    if (($candidate -ne "") -and ($candidate.ToLowerInvariant() -ne "none") -and ($candidate -notmatch '[/\\:\[\]|<>+=;,?*%@"]')) {
+                        $accountName = $candidate
+                    }
+                }
+            }
+        }
+        $winlogonPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+        $currentAuto = $null
+        $currentUser = $null
+        try { $currentAuto = (Get-ItemProperty -Path $winlogonPath -Name "AutoAdminLogon" -ErrorAction Stop).AutoAdminLogon } catch { $currentAuto = $null }
+        try { $currentUser = (Get-ItemProperty -Path $winlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $currentUser = $null }
+        if (($currentAuto -eq "1") -and ($currentUser -eq $accountName)) {
+            Write-Log "Auto-logon registry values already set; nothing to do."
+            return
+        }
+        Set-ItemProperty -Path $winlogonPath -Name "DefaultUserName" -Value $accountName -Type String -ErrorAction Stop
+        Set-ItemProperty -Path $winlogonPath -Name "AutoAdminLogon" -Value "1" -Type String -ErrorAction Stop
+        Write-Log ("Auto-logon registry values re-asserted (user={0})." -f $accountName)
+    } catch {
+        Write-Log ("WARNING: could not re-assert auto-logon registry values: {0}" -f $_.Exception.Message)
+    }
+}
+
 try {
     Write-Log "first-boot-logon.ps1 started."
     $count = 0
@@ -167,6 +214,7 @@ try {
     Set-StartMenuSettings
     Set-TaskbarAndNotificationSettings
     Repair-PowerShellShortcut
+    Set-AutoLogonRegistry
     if ($count -gt $MaxAttempts) {
         Write-Log ("Giving up after {0} attempts. The display language was not set; set it in Settings > Time & language > Language." -f $MaxAttempts)
         exit 0

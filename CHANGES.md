@@ -471,6 +471,15 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（.bat／GUI .ps1 UTF-8 with BOM＋CRLF、first-boot 與 download-fod 純 ASCII＋CRLF、括號平衡、無 PS7-only 語法、.bat 無 IF/FOR 區塊內 echo 裸括號）；標記 regex 模擬（結束碼 0/1/3010、[FAIL]、標記被切半）；prepare 參數流程模擬；download-fod 快取判斷邏輯模擬；ISO 大小/SHA 與 ISO 內 zh-tw CAB 清單在 devil-pc 實下載、掛載列目錄確認。VM 上沒有 Windows 桌面與真 Windows，GUI 留窗顯示、FoD 下載抽 CAB、first-boot 離線安裝都未真機驗，下次重灌才是真機驗證（檢查點：黑色視窗跑完不關、GUI 狀態列出現手動重開指示、first-boot log 顯示離線安裝、介面直接繁中）。
 - 注意：之前暫緩的四項（KB5132061 裝了 UBR 不變、首次開機語言覆寫空白、SMB1Protocol 逾時、DRIVER log 空白結束碼）仍暫緩；本節的離線來源可能順帶改善 SMB1 逾時，但未驗證前不算解決。
 
+### 32. 自動登入持久化：密碼改存 LSA secret、首次登入補設 registry（2026-12-12，`tools/create-user-account.ps1`、`tools/first-boot-logon.ps1`）
+
+- 為什麼：2026-12-12 真機實查，`create-user-account.ps1` 在 SetupComplete 設定 Winlogon AutoAdminLogon／DefaultUserName／DefaultPassword 並驗證通過（log 有寫），但 OOBE 完成、首次登入後阿達查 registry，AutoAdminLogon 與 DefaultUserName 都是空的，開機不會自動登入。OOBE 會清掉 AutoLogon registry 值，§25 的設計意圖（自動登入持久切到 RDP user）用明文 registry 做法活不過 OOBE。
+- 改了什麼：
+  (a) `tools/create-user-account.ps1` Phase B：密碼改存 LSA secret（key 名 `DefaultPassword`，netplwiz／Sysinternals Autologon 的做法；advapi32 P/Invoke `LsaOpenPolicy`＋`LsaStorePrivateData`，`LSA_UNICODE_STRING` 長度以 bytes 計、Length 不含 null、MaximumLength 含 null），存完在 C# helper 內以 `LsaRetrievePrivateData` 讀回比對，密碼不回 PowerShell、不 log。registry 只留 AutoAdminLogon=1 與 DefaultUserName，明文 DefaultPassword 值刪除（setup 為 SSH 帳號寫的那份）。密碼讀取順序不變（§28 三來源：Winlogon DefaultPassword → `create-user-account.pw` → Panther），且在刪 registry 值之前先讀。LSA 存失敗或讀回不符，安全門不通過、不刪 SSH 帳號（fail-safe 跟以前一樣）。同名帳號不刪、Administrator 分支、config 缺失 fallback user／root 行為不變。
+  (b) `tools/first-boot-logon.ps1`：首次登入補設 AutoAdminLogon=1 與 DefaultUserName（帳號名讀 `C:\create-user-account.conf` 的 RDP_USERNAME，讀不到或不合法用預設 user），防 OOBE 清掉 registry 值；LSA secret 不會被 OOBE 清。寫 HKLM 失敗只 log、不中斷顯示語言等原有功能。冪等，值已正確就跳過。
+- 驗證：格式檢查（兩檔純 ASCII＋CRLF、括號平衡、無 PS7-only 語法）；P/Invoke 簽名與 `LSA_UNICODE_STRING` 長度慣例對照公開實作查證（Length＝字元數×2、MaximumLength＝（字元數＋1）×2）；流程模擬（同名帳號、config 缺失、HKLM 寫入失敗不中斷）。VM 上沒有真 Windows，LSA secret 儲存與自動登入未真機驗，下次重灌才是驗證（檢查點：重開機直接進 user 桌面、Winlogon AutoAdminLogon=1／DefaultUserName=user、registry 無明文 DefaultPassword）。
+- 注意：kit 不含這兩支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 沿用 §31，不用重建。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
