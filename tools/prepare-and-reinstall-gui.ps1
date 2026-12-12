@@ -27,6 +27,8 @@ $script:batPath = Join-Path $script:toolsDir "prepare-and-reinstall.bat"
 $script:logPath = Join-Path $script:toolsDir "prepare-and-reinstall.log"
 $script:proc = $null
 $script:running = $false
+$script:finished = $false
+$script:logTail = ""
 $script:logOffset = 0
 
 # --- admin check: offer to relaunch elevated ---
@@ -188,12 +190,12 @@ $form.Controls.Add($btnClose)
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "尚未開始"
 $lblStatus.Location = New-Object System.Drawing.Point(16, 340)
-$lblStatus.Size = New-Object System.Drawing.Size(620, 20)
+$lblStatus.Size = New-Object System.Drawing.Size(620, 36)
 $form.Controls.Add($lblStatus)
 
 $lblHint = New-Object System.Windows.Forms.Label
 $lblHint.Text = "詳細輸出在黑色命令視窗裡；stage-1 問 root 密碼時在那邊輸入。這個視窗只顯示步驟摘要（prepare-and-reinstall.log）。"
-$lblHint.Location = New-Object System.Drawing.Point(16, 362)
+$lblHint.Location = New-Object System.Drawing.Point(16, 380)
 $lblHint.Size = New-Object System.Drawing.Size(620, 36)
 $form.Controls.Add($lblHint)
 
@@ -202,8 +204,8 @@ $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = "Vertical"
 $txtLog.Font = New-Object System.Drawing.Font("Consolas", 9)
-$txtLog.Location = New-Object System.Drawing.Point(16, 404)
-$txtLog.Size = New-Object System.Drawing.Size(620, 150)
+$txtLog.Location = New-Object System.Drawing.Point(16, 420)
+$txtLog.Size = New-Object System.Drawing.Size(620, 130)
 $form.Controls.Add($txtLog)
 
 $timer = New-Object System.Windows.Forms.Timer
@@ -270,9 +272,14 @@ $btnStart.Add_Click({
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         return
     }
+    # /k, not /c: the black window must stay open after the .bat ends.
+    # Stage-1 prints the WEB log URL, the SSH info and the reboot
+    # command there; with /c the window closed itself and that output
+    # was lost (2026-12-11 live run). Completion is detected from the
+    # log markers below, not from the process exiting.
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "cmd.exe"
-    $psi.Arguments = "/c `"$script:batPath`" $os $preserve $whole"
+    $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole"
     $psi.WorkingDirectory = $script:toolsDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $false
@@ -284,7 +291,10 @@ $btnStart.Add_Click({
         return
     }
     $script:logOffset = 0
+    if (Test-Path $script:logPath) { $script:logOffset = (Get-Item $script:logPath).Length }
     $script:running = $true
+    $script:finished = $false
+    $script:logTail = ""
     $btnStart.Enabled = $false
     $numOs.Enabled = $false
     $chkPreserve.Enabled = $false
@@ -307,6 +317,23 @@ $timer.Add_Tick({
                 if ($read -gt 0) {
                     $text = [System.Text.Encoding]::Default.GetString($buf, 0, $read)
                     $txtLog.AppendText($text)
+                    # Match against a rolling tail so a marker split
+                    # across two 500 ms reads is still detected.
+                    $script:logTail = $script:logTail + $text
+                    if ($script:logTail.Length -gt 500) { $script:logTail = $script:logTail.Substring($script:logTail.Length - 500) }
+                    if ($script:running -and -not $script:finished) {
+                        if ($script:logTail -match "reinstall\.bat finished\. Exit code: (\d+)") {
+                            $script:finished = $true
+                            if ($Matches[1] -eq "0") {
+                                $lblStatus.Text = "完成。黑色視窗不會自己關：WEB log 網址和 SSH 資訊在裡面，先記下來，再手動重開機（shutdown /r /t 0）。"
+                            } else {
+                                $lblStatus.Text = "失敗（結束碼 " + $Matches[1] + "）。黑色視窗留著，看裡面的錯誤訊息；不要重開機。"
+                            }
+                        } elseif ($script:logTail -match "\[FAIL\]") {
+                            $script:finished = $true
+                            $lblStatus.Text = "失敗。黑色視窗留著，看裡面的錯誤訊息；重灌沒有開始，不要重開機。"
+                        }
+                    }
                 }
             }
             $fs.Close()
@@ -317,11 +344,8 @@ $timer.Add_Tick({
     if ($script:running -and $null -ne $script:proc -and $script:proc.HasExited) {
         $timer.Stop()
         $script:running = $false
-        $code = $script:proc.ExitCode
-        if ($code -eq 0) {
-            $lblStatus.Text = "完成（結束碼 0）。"
-        } else {
-            $lblStatus.Text = "失敗（結束碼 $code）。重灌沒有開始，看黑色視窗或 log 找原因。"
+        if (-not $script:finished) {
+            $lblStatus.Text = "黑色視窗已關閉，但 log 裡沒有完成或失敗標記，結果不明。看 prepare-and-reinstall.log 確認，不要直接重開機。"
         }
         $btnStart.Enabled = $true
         $numOs.Enabled = $true

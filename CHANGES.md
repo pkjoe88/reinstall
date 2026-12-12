@@ -461,6 +461,16 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：.bat 維持 UTF-8 with BOM＋CRLF、執行命令純 ASCII、沒有 IF／FOR 區塊內的 echo；參數流程以模擬驗過 8 種組合（合法跳過提問、三種不合法都改回提問、OS 220GB 正確因 DATA 沒空間退回重問）；.ps1 括號平衡、沒有 PowerShell 7 才有的語法、預估公式與 .bat 相同（碟 228,937 MiB、OS 150GB 算出 DATA 68,996 MiB，跟 2026-12-11 真機跑的數字一致）。VM 上沒有 Windows 桌面，GUI 視窗本身沒跑起來測過；第一次真機使用就是 2026-12-11 這次重灌（阿達停掉 cmd 那輪、改用 GUI 跑）。
 - 注意：之前列為 §30 候選的四項（KB5132061 裝了 UBR 不變、首次開機語言覆寫空白、SMB1Protocol 逾時、DRIVER log 空白結束碼）仍暫緩、不在本節，等阿達重開再編號。
 
+### 31. GUI 黑色視窗留著不關＋FoD 語言/功能 CAB 離線預下載（2026-12-12，`tools/prepare-and-reinstall-gui.ps1`、`tools/prepare-and-reinstall.bat`、新增 `tools/download-fod.ps1`、`tools/first-boot-setup.ps1`；文件 `docs/prepare-and-reinstall.md`）
+
+- 為什麼：2026-12-11 真機重灌兩個問題。(1) GUI 用 `cmd /c` 開黑色視窗跑 prepare，跑完視窗自己關掉，stage-1 印的 WEB log 網址（隨機路徑）、SSH 資訊和手動重開指令跟著消失，阿達原話「沒有印出可以檢視的方法...就只能乾等啊」。(2) first-boot LANG 階段線上 `Install-Language zh-TW` 跑滿 600 秒逾時，介面維持英文，要事後手動補裝。阿達問 prepare 階段能否先把需要的東西下載好。
+- 改了什麼：
+  (a) GUI 改用 `cmd /k`，黑色視窗跑完留著不關；完成判定改看 log 標記（`reinstall.bat finished. Exit code: N` 或 `[FAIL]`，500 字 rolling tail 防標記被 0.5 秒讀取切半；開始時跳過舊 log 防誤觸），不看 process 結束。成功時狀態列明示「先記 WEB 網址，再手動重開機（shutdown /r /t 0）」；失敗或標記不明明示不要重開機。prepare 的完成 log 加結束碼，「then reboot into the installer」改成明說不會自己重開。
+  (b) 新增 `tools/download-fod.ps1`，prepare 流程加第 4 步（建 DATA、備份驅動、下載 KB5132061 之後，生 ISO 連結之前；步驟編號改 [1/5]…[5/5]＋[6/6]）：`DATA\fod\` 快取齊全（9 個 CAB，名稱＋大小驗證）就跳過；否則下載微軟官方 24H2/25H2 Languages and Optional Features ISO（build 26100.1，6,251,841,536 bytes，SHA-256 `FDBD87C2CD69BA84EF2EA69D5B468938355D0D634B7DE7A1988480F94713A738`，2026-12-12 在 Windows 上實下載驗證），驗大小與 SHA、掛載、只抽 zh-TW 語言包／語言功能／字型／NetFx3 等 CAB 到 `DATA\fod\`、卸載刪 ISO。失敗走 `[FAIL]` 停下，系統還沒動。快取在 DATA 裡，之後重灌不用重抓整顆 ISO。
+  (c) `tools/first-boot-setup.ps1` LANG／FOD 改離線優先：`DATA\fod\` 在就用 DISM 離線裝（LANG 以 Add-Package 裝 Basic、語言包、Taiwan 三個 CAB；FOD 的 6 個語言 capability 與 NetFx3、SMB1Protocol 以 `/Source`＋`/LimitAccess` 指快取），不在或離線失敗才退回線上 `Install-Language`／線上 DISM。狀態機（LANG→FOD→UPD1→UPD2→DRIVER→DONE、attempts、reboot cap）不變。ISO 內沒有 SMB1 專用 CAB（只有 SmbDirect，不同功能），SMB1 能否用同一 repo 離線啟用未實測，設計成先試離線、失敗退回線上，不假設一併解決。
+- 驗證：格式檢查（.bat／GUI .ps1 UTF-8 with BOM＋CRLF、first-boot 與 download-fod 純 ASCII＋CRLF、括號平衡、無 PS7-only 語法、.bat 無 IF/FOR 區塊內 echo 裸括號）；標記 regex 模擬（結束碼 0/1/3010、[FAIL]、標記被切半）；prepare 參數流程模擬；download-fod 快取判斷邏輯模擬；ISO 大小/SHA 與 ISO 內 zh-tw CAB 清單在 devil-pc 實下載、掛載列目錄確認。VM 上沒有 Windows 桌面與真 Windows，GUI 留窗顯示、FoD 下載抽 CAB、first-boot 離線安裝都未真機驗，下次重灌才是真機驗證（檢查點：黑色視窗跑完不關、GUI 狀態列出現手動重開指示、first-boot log 顯示離線安裝、介面直接繁中）。
+- 注意：之前暫緩的四項（KB5132061 裝了 UBR 不變、首次開機語言覆寫空白、SMB1Protocol 逾時、DRIVER log 空白結束碼）仍暫緩；本節的離線來源可能順帶改善 SMB1 逾時，但未驗證前不算解決。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

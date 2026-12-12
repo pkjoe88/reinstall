@@ -4,12 +4,17 @@
 # resumes across reboots through a scheduled task (FirstBootAutomation).
 #
 # Stages, in order:
-#   LANG    Install-Language zh-TW from Windows Update, then set the
-#           system locale. The per-user display language is set by
-#           first-boot-logon.ps1 at first logon (RunOnce).
+#   LANG    Install the zh-TW language pack, then set the system
+#           locale. Offline first: if DATA\fod\ holds the CAB cache
+#           (download-fod.ps1 put it there during prepare), install
+#           from there with DISM; otherwise fall back to
+#           Install-Language from Windows Update. The per-user display
+#           language is set by first-boot-logon.ps1 at first logon.
 #   FOD     Install the 6 zh-TW language capabilities plus 2 optional
-#           features (NetFx3, SMB1Protocol) via online DISM. Returns
-#           REBOOT if any DISM call needs a reboot (exit 3010/1641).
+#           features (NetFx3, SMB1Protocol) via DISM, offline from
+#           DATA\fod\ when the cache is present (/Source + /LimitAccess),
+#           online otherwise. Returns REBOOT if any DISM call needs a
+#           reboot (exit 3010/1641).
 #   UPD1    Install KB5043080 from the REINSTALL-DATA partition
 #           (X:\updates\...), then reboot.
 #   UPD2    Install KB5132061 from the REINSTALL-DATA partition,
@@ -49,6 +54,8 @@ $ProgressScriptPath = "$env:SystemDrive\first-boot-progress.ps1"
 $BackupScriptPath = "$env:SystemDrive\backup-nic-driver.ps1"
 $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
+$FodDirName = "fod"
+$LangPackCabName = "Microsoft-Windows-Client-Language-Pack_x64_zh-tw.cab"
 $KB1Pattern = "windows11.0-kb5043080-x64_*.msu"
 $KB1Sha256 = "819632610A101AF11C72907FB13FF05B5FB4222C0E263EE9A03BCC1D1D5F26A4"
 $KB2Pattern = "windows11.0-kb5132061-x64_*.msu"
@@ -69,8 +76,8 @@ $Capabilities = @(
 
 # Optional Windows features installed in the FOD stage (same DISM
 # mechanism as the language capabilities). NetFx3 (.NET Framework 3.5)
-# downloads its payload from Windows Update, so it only installs when
-# the machine is online; a download failure is logged and skipped.
+# payload comes from the DATA\fod\ cache when present, else it
+# downloads from Windows Update; a failure is logged and skipped.
 $OptionalFeatures = @(
     "NetFx3",
     "SMB1Protocol"
@@ -115,6 +122,17 @@ function Get-DataDrive {
     $v = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
     if ($null -eq $v) { return $null }
     return $v.DriveLetter
+}
+
+function Get-FodRepo {
+    # DATA\fod\ CAB cache prepared by download-fod.ps1. Returns the
+    # folder path only when the language pack CAB is really there;
+    # anything else means "no offline cache, use the online path".
+    $drive = Get-DataDrive
+    if ($null -eq $drive) { return $null }
+    $repo = ("{0}:\{1}" -f $drive, $FodDirName)
+    if (Test-Path (Join-Path $repo $LangPackCabName)) { return $repo }
+    return $null
 }
 
 function Invoke-JobTimed {
@@ -176,12 +194,45 @@ function Initialize-FirstBoot {
 
 function Invoke-LangStage {
     Write-Log "[LANG] Installing Traditional Chinese language pack (zh-TW)..."
-    if (-not (Test-Network)) {
-        Write-Log "[LANG] SKIP: no network (cannot reach 8.8.8.8 or resolve www.microsoft.com). Run set-language-zh-tw.ps1 manually later."
+    $installed = $false
+    $repo = Get-FodRepo
+    if ($null -ne $repo) {
+        # Offline path: Add-Package the CABs cached in DATA\fod\, in
+        # the official order (Basic, language pack, Taiwan package).
+        # Online Install-Language timed out at 600s on the 2026-12-11
+        # live run; the cache exists so this stage needs no network.
+        $cabNames = @(
+            "Microsoft-Windows-LanguageFeatures-Basic-zh-tw-Package~31bf3856ad364e35~amd64~~.cab",
+            $LangPackCabName,
+            "Microsoft-Windows-InternationalFeatures-Taiwan-Package~31bf3856ad364e35~amd64~~.cab"
+        )
+        $cabs = @($cabNames | ForEach-Object { Join-Path $repo $_ } | Where-Object { Test-Path $_ })
+        Write-Log ("[LANG] Offline CAB cache found at {0} ({1} CABs). Installing offline..." -f $repo, $cabs.Count)
+        $r = Invoke-JobTimed -Script {
+            param([string[]]$Cabs)
+            $out = ""
+            foreach ($cab in $Cabs) {
+                $o = dism /online /add-package /packagepath:$cab /norestart 2>&1 | Out-String
+                $code = $LASTEXITCODE
+                $out += $o
+                if ($code -ne 0 -and $code -ne 3010) {
+                    return [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $out; Success = $false }
+                }
+            }
+            return [PSCustomObject]@{ TimedOut = $false; ExitCode = 0; Output = $out; Success = $true }
+        } -ArgumentList @(,$cabs) -TimeoutSec 600 -Name "Offline language pack (DISM Add-Package)"
+        if ($r.Success) {
+            $installed = $true
+            Write-Log "[LANG] Offline language pack install OK."
+        } else {
+            Write-Log ("[LANG] Offline install failed (exit {0}); falling back to online Install-Language." -f $r.ExitCode)
+        }
+    }
+    if (-not $installed -and -not (Test-Network)) {
+        Write-Log "[LANG] SKIP: no offline cache and no network (cannot reach 8.8.8.8 or resolve www.microsoft.com). Run set-language-zh-tw.ps1 manually later."
         return
     }
-    $installed = $false
-    for ($i = 1; $i -le 2; $i++) {
+    for ($i = 1; (-not $installed) -and ($i -le 2); $i++) {
         $r = Invoke-JobTimed -Script {
             try {
                 $o = Install-Language -Language zh-TW | Out-String
@@ -212,9 +263,15 @@ function Invoke-LangStage {
 }
 
 function Invoke-FodStage {
-    Write-Log "[FOD] Installing 6 zh-TW language capabilities + 2 optional features (NetFx3, SMB1Protocol) via online DISM..."
-    if (-not (Test-Network)) {
-        Write-Log "[FOD] SKIP: no network. Run install-lang-features.bat manually later."
+    $repo = Get-FodRepo
+    $hasNetwork = Test-Network
+    if ($null -ne $repo) {
+        Write-Log ("[FOD] Installing 6 zh-TW language capabilities + 2 optional features (NetFx3, SMB1Protocol) offline from {0}..." -f $repo)
+    } else {
+        Write-Log "[FOD] Installing 6 zh-TW language capabilities + 2 optional features (NetFx3, SMB1Protocol) via online DISM..."
+    }
+    if (($null -eq $repo) -and (-not $hasNetwork)) {
+        Write-Log "[FOD] SKIP: no offline cache and no network. Run install-lang-features.bat manually later."
         return "NEXT"
     }
     $failed = @()
@@ -222,12 +279,18 @@ function Invoke-FodStage {
     foreach ($cap in $Capabilities) {
         $ok = $false
         for ($i = 1; $i -le 2; $i++) {
+            $useRepo = ""
+            if (($null -ne $repo) -and (($i -eq 1) -or (-not $hasNetwork))) { $useRepo = $repo }
             $r = Invoke-JobTimed -Script {
-                param([string]$Cap)
-                $o = dism /online /add-capability /capabilityname:$Cap 2>&1 | Out-String
+                param([string]$Cap, [string]$Repo)
+                if ($Repo -ne "") {
+                    $o = dism /online /add-capability /capabilityname:$Cap /source:$Repo /limitaccess 2>&1 | Out-String
+                } else {
+                    $o = dism /online /add-capability /capabilityname:$Cap 2>&1 | Out-String
+                }
                 $code = $LASTEXITCODE
                 [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
-            } -ArgumentList @($cap) -TimeoutSec 300 -Name ("Add-Capability {0} attempt {1}" -f $cap, $i)
+            } -ArgumentList @($cap, $useRepo) -TimeoutSec 300 -Name ("Add-Capability {0} attempt {1}" -f $cap, $i)
             if ($null -ne $r.ExitCode -and $r.ExitCode -in $RebootExitCodes) { $needsReboot = $true }
             if ($r.Success) { $ok = $true; break }
             Write-Log ("[FOD] {0} attempt {1} failed (exit {2})." -f $cap, $i, $r.ExitCode)
@@ -246,12 +309,18 @@ function Invoke-FodStage {
     foreach ($feat in $OptionalFeatures) {
         $ok = $false
         for ($i = 1; $i -le 2; $i++) {
+            $useRepo = ""
+            if (($null -ne $repo) -and (($i -eq 1) -or (-not $hasNetwork))) { $useRepo = $repo }
             $r = Invoke-JobTimed -Script {
-                param([string]$Feat)
-                $o = dism /online /enable-feature /featurename:$Feat /all 2>&1 | Out-String
+                param([string]$Feat, [string]$Repo)
+                if ($Repo -ne "") {
+                    $o = dism /online /enable-feature /featurename:$Feat /all /source:$Repo /limitaccess 2>&1 | Out-String
+                } else {
+                    $o = dism /online /enable-feature /featurename:$Feat /all 2>&1 | Out-String
+                }
                 $code = $LASTEXITCODE
                 [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
-            } -ArgumentList @($feat) -TimeoutSec 300 -Name ("Enable-Feature {0} attempt {1}" -f $feat, $i)
+            } -ArgumentList @($feat, $useRepo) -TimeoutSec 300 -Name ("Enable-Feature {0} attempt {1}" -f $feat, $i)
             if ($null -ne $r.ExitCode -and $r.ExitCode -in $RebootExitCodes) { $needsReboot = $true }
             if ($r.Success) { $ok = $true; break }
             Write-Log ("[FOD] {0} attempt {1} failed (exit {2})." -f $feat, $i, $r.ExitCode)

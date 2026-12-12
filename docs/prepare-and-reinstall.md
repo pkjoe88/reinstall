@@ -15,7 +15,8 @@ tools\prepare-and-reinstall.bat
 ```
 
 執行前要先有 fork 的檔案：`tools\` 底下要有 `prepare-and-reinstall.bat`、
-`build-data-partition.ps1`、`backup-nic-driver.ps1`、`download-updates.ps1`、
+`build-data-partition.ps1`、`backup-preserved-d.ps1`、
+`backup-nic-driver.ps1`、`download-updates.ps1`、`download-fod.ps1`、
 `get-iso-link.ps1`，上一層要有 `reinstall.bat`。總指揮一開始會檢查，
 缺檔案就直接停下來報錯。
 
@@ -40,16 +41,20 @@ tools\prepare-and-reinstall.bat
 
 GUI 本身不跑流程：實際執行在一個另外開的黑色命令視窗裡，stage-1 問
 root 密碼時在那邊輸入，詳細輸出也在那邊；GUI 視窗只顯示
-`prepare-and-reinstall.log` 的步驟摘要。不是管理員身分時，GUI 會問要
+`prepare-and-reinstall.log` 的步驟摘要。黑色視窗跑完不會自己關
+（2026-12-11 真機跑時它自己關掉，stage-1 印的 WEB log 網址、SSH
+資訊和重開指令跟著消失）：完成後 GUI 狀態列會明示先把黑色視窗裡的
+WEB 網址記下來、再手動重開機（`shutdown /r /t 0`），stage-1 不會
+自己重開。失敗時狀態列會明示不要重開機。不是管理員身分時，GUI 會問要
 不要以系統管理員身分重新啟動。
 
 命令列版也可以直接帶參數，不經 GUI：`prepare-and-reinstall.bat 150 N`
 （OS 150GB、不保留；第三個參數只在保留模式用）。參數不合法時改回提問，
 不會卡在無限重問。
 
-## 流程（五步，失敗就停）
+## 流程（六步，失敗就停）
 
-總指揮依序做五步，每一步都顯示進度、寫 log（同目錄的
+總指揮依序做六步，每一步都顯示進度、寫 log（同目錄的
 `prepare-and-reinstall.log`）。任何一步失敗就停下來報錯，絕不跑
 `reinstall.bat`，特別是備份或下載失敗時不會去重灌。
 
@@ -59,12 +64,15 @@ root 密碼時在那邊輸入，詳細輸出也在那邊；GUI 視窗只顯示
 | 1b. 備份保留分區（preserve 模式才有） | `tools/backup-preserved-d.ps1`：把保留分區上的 kit（或整顆保留磁碟，問過使用者才做）複製進 DATA 槽的 `preserved-D\`，比對檔案數與總大小驗證 | 停下來，不繼續 |
 | 2. 備份驅動 | `tools/backup-nic-driver.ps1`：把使用中的網卡驅動匯出成 `intel-nic-driver.zip`，存進 DATA 槽 | 停下來，不繼續 |
 | 3. 下載 .msu | `tools/download-updates.ps1`：把 KB5132061 下載並驗 SHA，放進 DATA 槽的 `updates\`。已有正確 SHA 的檔案就跳過不重抓 | 停下來，不繼續 |
-| 4. 現生 ISO 連結 | `tools/get-iso-link.ps1`：呼叫 ntriver API 拿一個新的 tempdelivery 直連 | 停下來，不繼續 |
-| 5. 跑 reinstall.bat | `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 IoT Enterprise LTSC 2024" --os-size-gb <GB>` | reinstall.bat 自己的報錯流程 |
+| 4. 下載 FoD CAB | `tools/download-fod.ps1`：把 zh-TW 語言包與語言功能 CAB 快取進 DATA 槽的 `fod\`，first-boot 離線安裝。快取齊全就跳過；第一次要下載微軟官方語言和可選功能 ISO（約 6.25GB，驗 SHA 後只抽需要的 CAB、刪 ISO） | 停下來，不繼續 |
+| 5. 現生 ISO 連結 | `tools/get-iso-link.ps1`：呼叫 ntriver API 拿一個新的 tempdelivery 直連 | 停下來，不繼續 |
+| 6. 跑 reinstall.bat | `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 IoT Enterprise LTSC 2024" --os-size-gb <GB>` | reinstall.bat 自己的報錯流程 |
 
 跑 `reinstall.bat` 之前會先印出摘要、等 10 秒（按任意鍵立刻開始，
-Ctrl+C 中止），因為下一步會重開機清盤。`reinstall.bat` 仍會在 stage-1
-問 root 帳號密碼（總指揮不代填、不寫死密碼），問完才重開機進安裝環境。
+Ctrl+C 中止），因為下一步會清盤重灌。`reinstall.bat` 仍會在 stage-1
+問 root 帳號密碼（總指揮不代填、不寫死密碼），問完印出 WEB log
+網址、SSH 資訊和重開指令就結束，不會自己重開機：先把網址記下來，
+再手動重開機（`shutdown /r /t 0`）才進安裝環境。
 
 ## 執行順序：為什麼先建 DATA
 
@@ -162,8 +170,17 @@ https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterp
 - §14 之後重開機前不用拔 USB 碟：GRUB 內嵌 search 設定，不靠寫死的
   prefix 找 grub.cfg，USB 插著也不會掉進 `grub>`。2026-12-11 這次
   重灌就是留著 USB 驗證（見 CHANGES.md §14 的 fix #7 說明）。
-- 總指揮跑完、重灌開始後，機器會重開機進安裝環境，WinPE 約 10–20
-  分鐘沒有遠端畫面，不要強制斷電。
+- 總指揮跑完不會自己重開機：stage-1 印的 WEB log 網址後面是隨機
+  路徑，沒記下來就找不回來。先抄網址，再手動重開機。重開後進安裝
+  環境，WinPE 約 10–20 分鐘沒有遠端畫面，不要強制斷電；安裝進度
+  可以開 WEB 網址看 log，或 SSH 進 Alpine（帳號 root，密碼是
+  stage-1 設的那組），進 WinPE 後兩者都會斷。
+- 語言包與語言功能改離線安裝：prepare 階段先把 CAB 快取進
+  `DATA:\fod\`（第一次下載 ISO 約 6.25GB，之後重灌直接用快取），
+  first-boot 的 LANG／FOD 階段用 DISM 離線裝（`/Source`＋
+  `/LimitAccess`），快取不在或離線失敗才退回線上
+  `Install-Language`。2026-12-11 真機跑時線上安裝逾時 600 秒、
+  介面維持英文，就是改離線的原因。
 - KB5043080 不再下載：2026-12-02 實機驗證 KB5132061 可直接裝在
   26100.1742 上，不需要先裝 KB5043080。`tools/download-updates.ps1`
   已改成只下載 KB5132061。
@@ -181,7 +198,11 @@ https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterp
   （介面文字是繁體中文），啟動器 `.bat` 純 ASCII＋CRLF；.bat 的參數
   流程以模擬驗過（合法參數跳過提問、不合法改回提問、不會無限重問；
   OS 150GB、碟 228,937 MiB 時 DATA 預估 68,996 MiB，與 2026-12-11
-  真機跑的數字一致）。VM 上沒有 Windows 桌面，GUI 視窗本身沒跑起來
-  測過，第一次真機使用就是 2026-12-11 這次重灌。
+  真機跑的數字一致）。2026-12-11 真機驗通（EXE 版跑完整輪、exit 0），
+  但黑色視窗跑完自己關掉、WEB 網址消失；§31 改成視窗留著不關、
+  GUI 以 log 標記判定完成並明示手動重開，靜態自測過、待下次真機驗。
+- FoD 離線快取（§31）：ISO 大小與 SHA-256、ISO 內 zh-tw CAB 清單
+  已在 Windows 上實查（掛載列目錄）；下載、抽 CAB、first-boot 離線
+  安裝的完整流程 VM 上跑不了，待下次真機重灌驗。
 - VM 上沒有真 Windows，diskpart／Resize-Partition 實際切分區、
   reinstall.bat 實際跑要等下次真機驗。

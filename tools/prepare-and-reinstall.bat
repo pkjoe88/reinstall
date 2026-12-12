@@ -9,18 +9,21 @@ REM   contents into DATA, because trans.sh deletes every non-DATA
 REM   partition during the reinstall
 REM   Step 2. Back up the NIC drivers into DATA
 REM   Step 3. Download KB5132061 into DATA\updates
-REM   Step 4. Generate a fresh ISO download link
-REM   Step 5. Run reinstall.bat
+REM   Step 4. Download the FoD language/feature CABs into DATA\fod
+REM   Step 5. Generate a fresh ISO download link
+REM   Step 6. Run reinstall.bat
 REM If any step fails, the script stops and does NOT start the reinstall.
 REM The reinstall itself will ask for the root account password in stage-1
-REM and will reboot the machine into the installer.
+REM and print the WEB log URL, SSH info and the reboot command. It does
+REM NOT reboot by itself: copy the URL first, then reboot manually.
 REM See docs/prepare-and-reinstall.md for the full flow and limits.
 REM
 REM Order note: DATA is built FIRST, before the driver backup. The backup
 REM script saves the zip into DATA only when DATA already exists; without
 REM DATA it falls back to a GitHub upload, which needs gh login and is not
 REM the local flow this script is for. So the build order is DATA, backup,
-REM updates, ISO link, reinstall, even though the user lists backup first.
+REM updates, FoD CABs, ISO link, reinstall, even though the user lists
+REM backup first.
 REM
 REM Preserve note: if the user asks to keep the last partition, Step 1
 REM passes -PreserveLast to build-data-partition.ps1, which never shrinks,
@@ -70,6 +73,7 @@ if not exist "%TOOLS_DIR%build-data-partition.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%backup-preserved-d.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%backup-nic-driver.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-updates.ps1" goto :missing_files
+if not exist "%TOOLS_DIR%download-fod.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%get-iso-link.ps1" goto :missing_files
 if not exist "%REINSTALL_BAT%" goto :missing_files
 call :log "All required files are present."
@@ -140,10 +144,10 @@ set "PRESERVE_FLAG="
 :preserve_done
 
 REM --- Step 1: build DATA ---
-call :log "[1/4] Building the REINSTALL-DATA partition..."
+call :log "[1/5] Building the REINSTALL-DATA partition..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% %PRESERVE_FLAG%
 if errorlevel 1 goto :fail_data
-call :log "[1/4] REINSTALL-DATA partition is ready."
+call :log "[1/5] REINSTALL-DATA partition is ready."
 
 REM --- Preserve backup (only when -PreserveLast was used) ---
 REM DATA now exists, so the preserved contents can be copied into it.
@@ -175,19 +179,29 @@ call :log "[preserve] WARNING: The preserved partition itself will be gone. Take
 :skip_preserve_backup
 
 REM --- Step 2: driver backup ---
-call :log "[2/4] Backing up the NIC drivers into DATA..."
+call :log "[2/5] Backing up the NIC drivers into DATA..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%backup-nic-driver.ps1"
 if errorlevel 1 goto :fail_backup
-call :log "[2/4] NIC driver backup done."
+call :log "[2/5] NIC driver backup done."
 
 REM --- Step 3: download .msu ---
-call :log "[3/4] Downloading KB5132061 into DATA updates folder..."
+call :log "[3/5] Downloading KB5132061 into DATA updates folder..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1"
 if errorlevel 1 goto :fail_msu
-call :log "[3/4] KB5132061 is ready."
+call :log "[3/5] KB5132061 is ready."
 
-REM --- Step 4: generate a fresh ISO link ---
-call :log "[4/4] Generating a fresh ISO download link..."
+REM --- Step 4: download FoD CABs ---
+REM Language pack and feature CABs are cached in DATA\fod so first-boot
+REM installs them offline. Online Install-Language timed out at 600s on
+REM the 2026-12-11 live run; downloading here fails loudly before the
+REM reinstall starts instead of halfway through first-boot.
+call :log "[4/5] Downloading FoD language/feature CABs into DATA fod folder..."
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-fod.ps1"
+if errorlevel 1 goto :fail_fod
+call :log "[4/5] FoD CABs are ready."
+
+REM --- Step 5: generate a fresh ISO link ---
+call :log "[5/5] Generating a fresh ISO download link..."
 if exist "%ISO_URL_FILE%" del /q "%ISO_URL_FILE%" >nul 2>&1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%get-iso-link.ps1" -OutFile "%ISO_URL_FILE%"
 if errorlevel 1 goto :fail_iso
@@ -195,22 +209,22 @@ if not exist "%ISO_URL_FILE%" goto :fail_iso
 set "ISO_URL="
 set /p ISO_URL=<"%ISO_URL_FILE%"
 if "%ISO_URL%"=="" goto :fail_iso
-call :log "[4/4] Fresh ISO link generated."
+call :log "[5/5] Fresh ISO link generated."
 
 REM --- summary and confirmation ---
 call :log "All preparation steps are done."
 call :log "OS size: %OS_SIZE% GB"
 if not "%PRESERVE_FLAG%"=="" call :log "Preserve mode: the last partition contents are backed up in DATA:\preserved-D\."
 call :log "ISO link: fresh link, valid about 6 hours."
-call :log "Next: reinstall.bat will ask for the root account password, then reboot into the installer."
+call :log "Next: reinstall.bat will ask for the root account password, then print the WEB log URL, SSH info and the reboot command. It does NOT reboot by itself: copy the URL first, then reboot manually."
 call :log "Press Ctrl+C now to abort, or wait 10 seconds to start the reinstall."
 timeout /t 10
 
-REM --- Step 5: run reinstall.bat ---
-call :log "[5/5] Starting reinstall.bat..."
+REM --- Step 6: run reinstall.bat ---
+call :log "[6/6] Starting reinstall.bat..."
 call "%REINSTALL_BAT%" windows --iso "%ISO_URL%" --image-name "%IMAGE_NAME%" --os-size-gb %OS_SIZE%
 set "REINSTALL_EXIT=%ERRORLEVEL%"
-call :log "reinstall.bat finished."
+call :log "reinstall.bat finished. Exit code: %REINSTALL_EXIT%"
 exit /b %REINSTALL_EXIT%
 
 :not_admin
@@ -220,7 +234,7 @@ exit /b 1
 
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
-call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, download-fod.ps1, get-iso-link.ps1, and ..\reinstall.bat."
 exit /b 1
 
 :fail_data
@@ -242,9 +256,13 @@ exit /b 1
 call :log "[FAIL] Step 3 failed: KB5132061 download did not complete."
 call :log "[FAIL] See the log file for details. The reinstall was NOT started."
 exit /b 1
+:fail_fod
+call :log "[FAIL] Step 4 failed: FoD CAB download did not complete."
+call :log "[FAIL] See the log file for details. The reinstall was NOT started."
+exit /b 1
 
 :fail_iso
-call :log "[FAIL] Step 4 failed: could not generate a fresh ISO download link."
+call :log "[FAIL] Step 5 failed: could not generate a fresh ISO download link."
 call :log "[FAIL] Check the network and try again. The reinstall was NOT started."
 exit /b 1
 
