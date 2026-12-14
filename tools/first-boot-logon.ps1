@@ -1,7 +1,10 @@
-# first-boot-logon.ps1
+﻿# first-boot-logon.ps1
 # Re-asserts the Winlogon auto-logon registry values (section 32:
 # OOBE clears them after first logon; the password is an LSA secret
-# and survives), sets the logging-on user's display language to
+# and survives; section 34 adds ForceAutoLogon so a manual sign-out
+# no longer clears them), starts the completion-notification
+# watcher (section 34: a dialog with a sign-out button once
+# first-boot reaches DONE), sets the logging-on user's display language to
 # zh-TW, sets region (Taiwan), time zone (Taipei) and culture
 # (zh-TW), copies the international settings to the welcome
 # screen and new users (section 33), turns off
@@ -21,7 +24,8 @@
 # effect after the next sign-in.
 #
 # Log: %TEMP%\first-boot-logon.log
-# This script is pure ASCII with CRLF endings.
+# This script is UTF-8 with BOM and CRLF endings (the completion
+# dialog text is Traditional Chinese).
 
 $LogFile = Join-Path $env:TEMP "first-boot-logon.log"
 $CountFile = Join-Path $env:TEMP "first-boot-logon.count"
@@ -190,15 +194,32 @@ function Set-AutoLogonRegistry {
         $winlogonPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
         $currentAuto = $null
         $currentUser = $null
+        $currentForce = $null
+        $hasCount = $false
         try { $currentAuto = (Get-ItemProperty -Path $winlogonPath -Name "AutoAdminLogon" -ErrorAction Stop).AutoAdminLogon } catch { $currentAuto = $null }
         try { $currentUser = (Get-ItemProperty -Path $winlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $currentUser = $null }
-        if (($currentAuto -eq "1") -and ($currentUser -eq $accountName)) {
+        try { $currentForce = (Get-ItemProperty -Path $winlogonPath -Name "ForceAutoLogon" -ErrorAction Stop).ForceAutoLogon } catch { $currentForce = $null }
+        try { $null = (Get-ItemProperty -Path $winlogonPath -Name "AutoLogonCount" -ErrorAction Stop).AutoLogonCount; $hasCount = $true } catch { $hasCount = $false }
+        if (($currentAuto -eq "1") -and ($currentUser -eq $accountName) -and ($currentForce -eq "1") -and (-not $hasCount)) {
             Write-Log "Auto-logon registry values already set; nothing to do."
             return
         }
         Set-ItemProperty -Path $winlogonPath -Name "DefaultUserName" -Value $accountName -Type String -ErrorAction Stop
         Set-ItemProperty -Path $winlogonPath -Name "AutoAdminLogon" -Value "1" -Type String -ErrorAction Stop
-        Write-Log ("Auto-logon registry values re-asserted (user={0})." -f $accountName)
+        # Section 34: without ForceAutoLogon, Windows clears
+        # AutoAdminLogon/DefaultUserName on manual sign-out (seen
+        # live 2026-12-14: sign out for the language switch, reboot,
+        # stuck at the login page). ForceAutoLogon=1 (same REG_SZ
+        # type as AutoAdminLogon) keeps auto-logon across sign-outs
+        # and reboots; signing out logs straight back in. Remove
+        # AutoLogonCount so a leftover count cannot disable
+        # auto-logon after N logons.
+        Set-ItemProperty -Path $winlogonPath -Name "ForceAutoLogon" -Value "1" -Type String -ErrorAction Stop
+        if ($hasCount) {
+            Remove-ItemProperty -Path $winlogonPath -Name "AutoLogonCount" -ErrorAction Stop
+            Write-Log "AutoLogonCount registry value removed."
+        }
+        Write-Log ("Auto-logon registry values re-asserted (user={0}, ForceAutoLogon=1)." -f $accountName)
     } catch {
         Write-Log ("WARNING: could not re-assert auto-logon registry values: {0}" -f $_.Exception.Message)
     }
@@ -268,6 +289,108 @@ function Copy-SettingsToWelcomeScreen {
     }
 }
 
+# Completion notification (section 34). First-boot can finish with
+# no reboot and no visible sign, leaving the user waiting at an
+# English desktop (2026-12-14 live run). This starts a hidden
+# watcher in the user's session that polls the first-boot state
+# file until DONE, then shows a dialog once (marker file) saying
+# setup is complete and the display language is zh-TW, with a
+# sign-out button so the Chinese UI takes effect. The watcher is
+# needed because this script can run before first-boot is DONE
+# (2026-12-14: logon 11:20, DONE 11:21). A named mutex keeps a
+# retry logon from stacking watchers. Runs in the user session,
+# so the dialog is visible locally and over RDP.
+function Start-CompletionNotification {
+    try {
+        $markerFile = Join-Path $env:TEMP "first-boot-done-notified.marker"
+        if (Test-Path $markerFile) {
+            Write-Log "Completion notification already shown; nothing to do."
+            return
+        }
+        $stateFile = Join-Path $env:SystemDrive "first-boot-automation\state.txt"
+        $watcherFile = Join-Path $env:TEMP "first-boot-done-notify.ps1"
+        $watcher = @'
+param([string]$StateFile, [string]$MarkerFile, [string]$LogFile)
+function Write-WatcherLog {
+    param([string]$Message)
+    $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
+    try { Add-Content -Path $LogFile -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
+}
+$mutex = $null
+$acquired = $false
+try {
+    $mutex = New-Object System.Threading.Mutex($false, "Global\FirstBootDoneNotify")
+    try { $acquired = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $acquired = $true } catch { $acquired = $false }
+    if (-not $acquired) { exit 0 }
+    if (Test-Path $MarkerFile) { exit 0 }
+    $deadline = (Get-Date).AddHours(6)
+    $done = $false
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $raw = Get-Content $StateFile -TotalCount 1 -ErrorAction Stop
+            if ($raw -match "^\s*DONE\b") { $done = $true; break }
+        } catch { }
+        Start-Sleep -Seconds 20
+    }
+    if (-not $done) {
+        Write-WatcherLog "Completion watcher timed out waiting for DONE; no dialog shown."
+        exit 0
+    }
+    Set-Content -Path $MarkerFile -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force
+    Write-WatcherLog "First-boot DONE; showing completion dialog."
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = "首次安裝完成"
+    $form.Size = New-Object System.Drawing.Size(480, 210)
+    $form.StartPosition = "CenterScreen"
+    $form.TopMost = $true
+    $form.FormBorderStyle = "FixedDialog"
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = "首次安裝已完成，顯示語言已設定為繁體中文。`r`n登出再登入後，介面就會變成中文（會自動登入回桌面）。"
+    $label.Location = New-Object System.Drawing.Point(20, 20)
+    $label.Size = New-Object System.Drawing.Size(440, 70)
+    $form.Controls.Add($label)
+    $logoutButton = New-Object System.Windows.Forms.Button
+    $logoutButton.Text = "立即登出"
+    $logoutButton.Location = New-Object System.Drawing.Point(210, 115)
+    $logoutButton.Size = New-Object System.Drawing.Size(110, 36)
+    $logoutButton.Add_Click({ $form.Tag = "logout"; $form.Close() })
+    $form.Controls.Add($logoutButton)
+    $laterButton = New-Object System.Windows.Forms.Button
+    $laterButton.Text = "稍後"
+    $laterButton.Location = New-Object System.Drawing.Point(335, 115)
+    $laterButton.Size = New-Object System.Drawing.Size(110, 36)
+    $laterButton.Add_Click({ $form.Tag = "later"; $form.Close() })
+    $form.Controls.Add($laterButton)
+    $form.AcceptButton = $logoutButton
+    [void]$form.ShowDialog()
+    if ($form.Tag -eq "logout") {
+        Write-WatcherLog "Completion dialog: sign out now."
+        & shutdown.exe /l
+    } else {
+        Write-WatcherLog "Completion dialog: dismissed (later)."
+    }
+} catch {
+    Write-WatcherLog ("Completion watcher failed: {0}" -f $_.Exception.Message)
+} finally {
+    if ($acquired -and ($null -ne $mutex)) {
+        try { $mutex.ReleaseMutex() } catch { }
+        $mutex.Dispose()
+    }
+}
+'@
+        Set-Content -Path $watcherFile -Value $watcher -Encoding UTF8 -Force -ErrorAction Stop
+        $args = @("-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", $watcherFile, "-StateFile", $stateFile, "-MarkerFile", $markerFile, "-LogFile", $LogFile)
+        Start-Process -FilePath "powershell.exe" -ArgumentList $args -WindowStyle Hidden -ErrorAction Stop | Out-Null
+        Write-Log "Completion notification watcher started."
+    } catch {
+        Write-Log ("WARNING: could not start completion notification watcher: {0}" -f $_.Exception.Message)
+    }
+}
+
 try {
     Write-Log "first-boot-logon.ps1 started."
     $count = 0
@@ -282,6 +405,7 @@ try {
     Repair-PowerShellShortcut
     Set-AutoLogonRegistry
     Set-RegionTimeZoneAndCulture
+    Start-CompletionNotification
     if ($count -gt $MaxAttempts) {
         Write-Log ("Giving up after {0} attempts. The display language was not set; set it in Settings > Time & language > Language." -f $MaxAttempts)
         exit 0

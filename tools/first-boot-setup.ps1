@@ -15,10 +15,14 @@
 #           DATA\fod\ when the cache is present (/Source + /LimitAccess),
 #           online otherwise. Returns REBOOT if any DISM call needs a
 #           reboot (exit 3010/1641).
-#   UPD1    Install KB5043080 from the REINSTALL-DATA partition
-#           (X:\updates\...), then reboot.
-#   UPD2    Install KB5132061 from the REINSTALL-DATA partition,
+#   UPD1    Install the KB5043080 checkpoint .msu from the
+#           REINSTALL-DATA partition (X:\updates\...) when present,
 #           then reboot.
+#   UPD2    Install every other cumulative-update .msu in
+#           X:\updates\ (generic windows11.0-kb*-x64_*.msu, section
+#           34: download-updates.ps1 fetches the newest one from the
+#           Microsoft Update Catalog, so no KB number is hard-coded
+#           here), in ascending KB-number order, then reboot.
 #   DRIVER  Run backup-nic-driver.ps1: export the NIC driver in use
 #           and save it to the REINSTALL-DATA partition.
 #   DONE    Remove the scheduled task; copy the log to DATA if present.
@@ -31,16 +35,17 @@
 # may trigger at most 2 reboots; if it asks for a third, the script
 # logs a warning and continues without rebooting (no infinite reboot
 # loop). KB5043080 (UPD1) is superseded: its failure (e.g. exit 552)
-# is expected and never triggers a reboot. A state file records
+# is logged and never blocks UPD2. A state file records
 # progress so a reboot resumes at the next stage. Each stage is
 # attempted at most 3 times.
 #
 # Log: C:\first-boot-automation\first-boot.log
 # State: C:\first-boot-automation\state.txt ("STAGE|ATTEMPTS")
-# .msu files (pre-placed by the user before reinstall):
-#   X:\updates\windows11.0-kb5043080-x64_*.msu
-#   X:\updates\windows11.0-kb5132061-x64_*.msu
-#   (X: = REINSTALL-DATA partition; SHA-256 is verified before install)
+# .msu files (pre-placed by download-updates.ps1 before reinstall):
+#   X:\updates\windows11.0-kb*-x64_<sha1>.msu
+#   (X: = REINSTALL-DATA partition; the SHA1 embedded in the file
+#   name is verified before install. KB5043080 is the checkpoint
+#   and installs in UPD1; every other KB installs in UPD2.)
 #
 # This script is pure ASCII with CRLF endings.
 
@@ -56,10 +61,8 @@ $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
 $FodDirName = "fod"
 $LangPackCabName = "Microsoft-Windows-Client-Language-Pack_x64_zh-tw.cab"
-$KB1Pattern = "windows11.0-kb5043080-x64_*.msu"
-$KB1Sha256 = "819632610A101AF11C72907FB13FF05B5FB4222C0E263EE9A03BCC1D1D5F26A4"
-$KB2Pattern = "windows11.0-kb5132061-x64_*.msu"
-$KB2Sha256 = "8966A4EA203519C0E082DC1193580B723EC86E21BD72009AC9781E8014AE798B"
+$MsuPattern = "windows11.0-kb*-x64_*.msu"
+$CheckpointKb = 5043080
 $Stages = @("LANG", "FOD", "UPD1", "UPD2", "DRIVER", "DONE")
 $MaxAttempts = 3
 $MaxRebootsPerStage = 2
@@ -349,57 +352,87 @@ function Invoke-FodStage {
     return "NEXT"
 }
 
-function Get-VerifiedMsu {
-    param([string]$DriveLetter, [string]$Pattern, [string]$Sha256)
+function Get-UpdateMsus {
+    param([string]$DriveLetter, [bool]$CheckpointOnly)
+    # Section 34: generic cumulative-update discovery. Every
+    # windows11.0-kb<kb>-x64_<sha1>.msu in DATA\updates\ is a
+    # candidate; the SHA1 embedded in the file name is verified
+    # before install (no hard-coded KB numbers or hashes, so a
+    # newer Catalog download just works). UPD1 takes only the
+    # KB5043080 checkpoint; UPD2 takes everything else. Order is
+    # ascending KB number (checkpoint first by stage, then older
+    # targets before newer ones). Returns an array (possibly
+    # empty) of @{ Kb; Name; Path }.
     $dir = ("{0}:\{1}" -f $DriveLetter, $UpdatesDirName)
-    $files = @(Get-ChildItem -Path $dir -Filter $Pattern -File -ErrorAction SilentlyContinue)
-    if ($files.Count -eq 0) { return $null }
-    $f = $files | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    Write-Log ("  Found {0} ({1} bytes)." -f $f.FullName, $f.Length)
-    $hash = (Get-FileHash -Algorithm SHA256 -Path $f.FullName).Hash
-    if ($hash -ne $Sha256) {
-        Write-Log ("  WARNING: SHA-256 mismatch for {0}. Expected {1}, got {2}. Skipping this update." -f $f.Name, $Sha256, $hash)
-        return $null
+    $files = @(Get-ChildItem -Path $dir -Filter $MsuPattern -File -ErrorAction SilentlyContinue)
+    $result = @()
+    foreach ($f in $files) {
+        $m = [regex]::Match($f.Name, "^windows11\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$")
+        if (-not $m.Success) {
+            Write-Log ("  Ignoring {0}: name does not carry a KB number and SHA1." -f $f.Name)
+            continue
+        }
+        $kb = [int]$m.Groups[1].Value
+        if ($CheckpointOnly -and ($kb -ne $CheckpointKb)) { continue }
+        if ((-not $CheckpointOnly) -and ($kb -eq $CheckpointKb)) { continue }
+        Write-Log ("  Found {0} ({1} bytes)." -f $f.FullName, $f.Length)
+        $hash = (Get-FileHash -Algorithm SHA1 -Path $f.FullName).Hash
+        if ($hash -ne $m.Groups[2].Value.ToUpperInvariant()) {
+            Write-Log ("  WARNING: SHA1 mismatch for {0}. Expected {1}, got {2}. Skipping this update." -f $f.Name, $m.Groups[2].Value.ToUpperInvariant(), $hash)
+            continue
+        }
+        Write-Log "  SHA1 verified."
+        $result += @{ Kb = $kb; Name = $f.Name; Path = $f.FullName }
     }
-    Write-Log "  SHA-256 verified."
-    return $f.FullName
+    return @($result | Sort-Object { $_.Kb })
 }
 
 function Invoke-UpdateStage {
-    param([string]$Stage, [string]$Pattern, [string]$Sha256, [string]$KbName)
-    Write-Log ("[{0}] Installing {1} from REINSTALL-DATA..." -f $Stage, $KbName)
+    param([string]$Stage, [bool]$CheckpointOnly)
+    if ($CheckpointOnly) {
+        Write-Log ("[{0}] Installing checkpoint KB{1} from REINSTALL-DATA..." -f $Stage, $CheckpointKb)
+    } else {
+        Write-Log ("[{0}] Installing cumulative update(s) from REINSTALL-DATA..." -f $Stage)
+    }
     $drive = Get-DataDrive
     if ($null -eq $drive) {
         Write-Log ("[{0}] SKIP: no REINSTALL-DATA partition. Put the .msu files in X:\updates\ before reinstall." -f $Stage)
         return "NEXT"
     }
-    $msu = Get-VerifiedMsu -DriveLetter $drive -Pattern $Pattern -Sha256 $Sha256
-    if ($null -eq $msu) {
-        Write-Log ("[{0}] SKIP: {1} not found (or SHA mismatch) in {2}:\updates\. Update skipped." -f $Stage, $KbName, $drive)
+    $msus = @(Get-UpdateMsus -DriveLetter $drive -CheckpointOnly $CheckpointOnly)
+    if ($msus.Count -eq 0) {
+        Write-Log ("[{0}] SKIP: no matching .msu found (or SHA1 mismatch) in {1}:\updates\. Update skipped." -f $Stage, $drive)
         return "NEXT"
     }
-    Write-Log ("[{0}] Installing {1} (this can take several minutes)..." -f $Stage, $KbName)
-    $r = Invoke-JobTimed -Script {
-        param([string]$Msu)
-        $o = dism /online /add-package /packagepath:"$Msu" /norestart 2>&1 | Out-String
-        $code = $LASTEXITCODE
-        [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
-    } -ArgumentList @($msu) -TimeoutSec 1800 -Name ("DISM Add-Package {0}" -f $KbName)
-    if ($r.TimedOut) {
-        Write-Log ("[{0}] TIMEOUT installing {1}; rebooting anyway (it may still have installed)." -f $Stage, $KbName)
-        Write-Log ("[{0}] Rebooting to apply the update..." -f $Stage)
-        return "REBOOT"
-    } elseif ($r.Success) {
-        Write-Log ("[{0}] {1} installed." -f $Stage, $KbName)
-        Write-Log ("[{0}] Rebooting to apply the update..." -f $Stage)
-        return "REBOOT"
-    } elseif ($r.ExitCode -in $RebootExitCodes) {
-        Write-Log ("[{0}] {1} installed, but DISM returned exit code {2} (reboot required). Rebooting to apply the update..." -f $Stage, $KbName, $r.ExitCode)
-        return "REBOOT"
-    } else {
-        Write-Log ("[{0}] WARNING: DISM returned exit code {1} for {2}. No reboot for this stage; continuing (the update may already be installed or not applicable)." -f $Stage, $r.ExitCode, $KbName)
-        return "NEXT"
+    $installedAny = $false
+    foreach ($msu in $msus) {
+        $kbName = ("KB{0}" -f $msu.Kb)
+        Write-Log ("[{0}] Installing {1} (this can take several minutes)..." -f $Stage, $kbName)
+        $r = Invoke-JobTimed -Script {
+            param([string]$Msu)
+            $o = dism /online /add-package /packagepath:"$Msu" /norestart 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
+        } -ArgumentList @($msu.Path) -TimeoutSec 1800 -Name ("DISM Add-Package {0}" -f $kbName)
+        if ($r.TimedOut) {
+            Write-Log ("[{0}] TIMEOUT installing {1}; rebooting anyway (it may still have installed)." -f $Stage, $kbName)
+            $installedAny = $true
+        } elseif ($r.Success) {
+            Write-Log ("[{0}] {1} installed." -f $Stage, $kbName)
+            $installedAny = $true
+        } elseif ($r.ExitCode -in $RebootExitCodes) {
+            Write-Log ("[{0}] {1} installed, but DISM returned exit code {2} (reboot required)." -f $Stage, $kbName, $r.ExitCode)
+            $installedAny = $true
+        } else {
+            Write-Log ("[{0}] WARNING: DISM returned exit code {1} for {2}. Continuing (the update may already be installed or not applicable)." -f $Stage, $r.ExitCode, $kbName)
+        }
     }
+    if ($installedAny) {
+        Write-Log ("[{0}] Rebooting to apply the update..." -f $Stage)
+        return "REBOOT"
+    }
+    Write-Log ("[{0}] Nothing installed; no reboot for this stage." -f $Stage)
+    return "NEXT"
 }
 
 function Invoke-DriverStage {
@@ -493,8 +526,8 @@ try {
         $result = "NEXT"
         if ($stage -eq "LANG") { Invoke-LangStage }
         elseif ($stage -eq "FOD") { $result = Invoke-FodStage }
-        elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -Pattern $KB1Pattern -Sha256 $KB1Sha256 -KbName "KB5043080" }
-        elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -Pattern $KB2Pattern -Sha256 $KB2Sha256 -KbName "KB5132061" }
+        elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -CheckpointOnly $true }
+        elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -CheckpointOnly $false }
         elseif ($stage -eq "DRIVER") { Invoke-DriverStage }
         $nextIndex = $Stages.IndexOf($stage) + 1
         $nextStage = $Stages[$nextIndex]

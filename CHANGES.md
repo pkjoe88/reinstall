@@ -489,6 +489,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（純 ASCII＋CRLF、括號平衡、無 PS7-only 語法）；與 §32 版 diff 只含上述新增與兩個呼叫點。VM 上沒有真 Windows，未真機驗；下次重灌檢查點：進桌面地區台灣、時區台北、登出後登入頁繁中，`%TEMP%\first-boot-logon.log` 有三項設定與 welcome screen 同步的 log。
 - 注意：kit 不含這支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 沿用 §31，不用重建。
 
+### 34. 自動查新補釘＋完成通知視窗＋ForceAutoLogon（2026-12-14，`tools/download-updates.ps1`、`tools/first-boot-setup.ps1`、`tools/first-boot-logon.ps1`、`tools/create-user-account.ps1`、`tools/first-boot-progress.ps1`）
+
+- 為什麼：2026-12-14 真機驗證 §31／§33 驗通，但三個問題。(1) 補釘寫死 11 月的 KB5132061（26100.9974），12 月已出 KB5143899（26100.10253），且 KB5132061 這次 DISM 錯誤 -2146498504 未裝上、UBR 停在 1742；阿達要求以後下載前先檢查有沒有較新補釘。(2) first-boot 跑完沒有自動重啟也沒有任何提示，桌面停在英文只能傻等，阿達要求至少彈通知視窗。(3) §32 差一步：手動登出讓中文生效時，Windows 清掉 Winlogon AutoAdminLogon／DefaultUserName（無 ForceAutoLogon 會重置），重開機停在登入頁。
+- 改了什麼：
+  (a) `tools/download-updates.ps1` 下載前先查 Microsoft Update Catalog：GET Search.aspx 搜 24H2 x64 累積更新，解析結果列（須含 Cumulative Update／version 24H2／x64-based Systems，明文排除 Preview／Hotpatch，取 build 最大者）；比內建 KB5132061（26100.9974）新就 POST DownloadDialog.aspx 取全部 `windows11.0-kb*-x64_<sha1>.msu` 連結（checkpoint＋target 可能兩檔）逐檔下載，以檔名內嵌 SHA1 驗證；下載前清掉 DATA\updates\ 內舊 target（只動同樣式檔、保留 KB5043080 checkpoint）。查不到／解析失敗／網路擋住／新包下載失敗，一律退回內建 KB5132061（原 Url／SHA-256 保留），不擋 prepare 流程。
+  (b) `tools/first-boot-setup.ps1` UPD 階段通用化：不再寫死 KB5043080／KB5132061 檔名與 SHA-256。掃 DATA\updates\ 的 `windows11.0-kb*-x64_<sha1>.msu`，UPD1 裝 KB5043080 checkpoint（沒有就跳過），UPD2 裝其餘全部、依 KB 號由小到大，逐檔驗檔名 SHA1；DISM 失敗沿用 continue 行為，有裝上才重開。`tools/first-boot-progress.ps1` 進度文字同步改通用（checkpoint／累積更新）。
+  (c) `tools/first-boot-logon.ps1` 完成通知：設定完成後啟隱藏 watcher（使用者工作階段，RDP 可見）輪詢 `C:\first-boot-automation\state.txt` 直到 DONE（最長 6 小時、mutex 防重複、marker 檔只彈一次），彈繁中對話框「首次安裝完成，顯示語言已設繁中」，附「立即登出」與「稍後」按鈕；登出後 ForceAutoLogon 自動登回中文桌面。此檔改 UTF-8 with BOM（對話框中文）。
+  (d) ForceAutoLogon：`tools/first-boot-logon.ps1` 補設與 `tools/create-user-account.ps1` Phase B 都同時寫 ForceAutoLogon=1（REG_SZ，與 AutoAdminLogon 同型別）並刪除 AutoLogonCount（若存在）；create-user-account 驗證納入 ForceAutoLogon。密碼仍只存 LSA secret、registry 無明文。代價：登出會自動登回，換帳號需按住 Shift。
+- 驗證：Catalog 搜尋頁 2026-12-14 在 VM 實測 GET 200，解析邏輯以同一 regex 模擬通過（最新 KB5143899／10253、Preview 列正確濾掉、Safe OS 列不誤判）；格式檢查（download-updates／first-boot-setup／create-user-account 純 ASCII＋CRLF，first-boot-logon／first-boot-progress UTF-8 BOM＋CRLF，括號平衡、無 PS7-only 語法）；與 head diff 逐行審。未實測：DownloadDialog POST（VM 出口擋 POST，目標機應可）、新補釘真下載與 DISM 安裝（UBR 是否跳到 target build）、完成通知彈窗與立即登出、ForceAutoLogon 登出自動登回；下次重灌驗證，fallback 保底是內建 KB5132061。
+- 注意：download-updates.ps1 在 kit 內，kit 已重包（EXE 不重編）；其餘腳本安裝時從 fork 抓。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

@@ -23,12 +23,23 @@
 # directly on 26100.1742 without KB5043080 (the checkpoint) installed first,
 # so KB5043080 is not downloaded at all. KB5132061 is the only (required) file.
 #
+# Section 34 (2026-12-14): before downloading, the script checks the
+# Microsoft Update Catalog for a newer Windows 11 24H2 x64 cumulative
+# update than the built-in KB5132061 (26100.9974). If one is found,
+# its .msu file(s) are downloaded instead (checkpoint + target when
+# the Catalog lists both), verified by the SHA1 embedded in the file
+# name. Any failure in the check (no result, parse failure, network
+# blocked, download failure) falls back to the built-in KB5132061
+# below; the check never blocks the prepare flow.
+#
 # Behaviour:
 #   - Finds the DATA partition by its NTFS label (no drive letter is
 #     hard-coded; D: or E: are never assumed to exist).
 #   - Creates DATA:\updates\ if missing.
-#   - A file that is already present with a matching SHA-256 is skipped.
-#   - KB5132061 is required: a failed download aborts with exit code 1.
+#   - A file that is already present with a matching hash is skipped.
+#   - One cumulative update is required: if neither the Catalog
+#     update nor the built-in KB5132061 can be downloaded, the
+#     script aborts with exit code 1.
 #   - Downloads use BITS (Start-BitsTransfer), which resumes an
 #     interrupted transfer from its persisted job; if BITS is unavailable
 #     the script falls back to Invoke-WebRequest.
@@ -41,10 +52,13 @@
 $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
 
-# Settings: one entry per file. Name is the exact file name the first-boot
-# automation looks for (pattern windows11.0-kb5132061-x64_*.msu). Keep Url
-# and Sha256 in sync: if the
+# Built-in fallback: KB5132061 (26100.9974), used when the Catalog
+# check finds nothing newer or fails. Name matches the generic
+# pattern the first-boot automation installs
+# (windows11.0-kb*-x64_*.msu). Keep Url and Sha256 in sync: if the
 # Catalog file is replaced, both must be updated together.
+$BuiltinKb = 5132061
+$BuiltinBuild = 9974
 $Files = @(
     @{
         Name   = "windows11.0-kb5132061-x64_aedc878e9e078df2ec7e2cfb98dd5b21831cdbcc.msu"
@@ -67,14 +81,24 @@ function Get-DataDrive {
     return $v.DriveLetter
 }
 
-function Get-FileSha256 {
-    param([string]$Path)
+function Get-EntryHash {
+    param([hashtable]$Entry, [string]$Path)
+    # Built-in entries carry Sha256; Catalog entries carry the SHA1
+    # embedded in the .msu file name. Returns $null on error.
     try {
-        $h = Get-FileHash -Path $Path -Algorithm SHA256 -ErrorAction Stop
-        return $h.Hash.ToUpperInvariant()
+        if ($Entry.ContainsKey("Sha1") -and $Entry.Sha1) {
+            return (Get-FileHash -Path $Path -Algorithm SHA1 -ErrorAction Stop).Hash.ToUpperInvariant()
+        }
+        return (Get-FileHash -Path $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToUpperInvariant()
     } catch {
         return $null
     }
+}
+
+function Get-EntryExpectedHash {
+    param([hashtable]$Entry)
+    if ($Entry.ContainsKey("Sha1") -and $Entry.Sha1) { return $Entry.Sha1.ToUpperInvariant() }
+    return $Entry.Sha256.ToUpperInvariant()
 }
 
 function Test-RemoteSize {
@@ -162,23 +186,27 @@ function Get-UpdateFile {
     $dest = Join-Path $UpdatesDir $Entry.Name
     $display = ("msu-{0}" -f $Entry.Name)
 
+    $expectedHash = Get-EntryExpectedHash -Entry $Entry
     if (Test-Path $dest) {
-        $sha = Get-FileSha256 -Path $dest
-        if ($sha -eq $Entry.Sha256) {
+        $sha = Get-EntryHash -Entry $Entry -Path $dest
+        if ($sha -eq $expectedHash) {
             $size = (Get-Item $dest).Length
-            Write-Log ("[SKIP] {0} already present ({1} bytes, SHA-256 OK)." -f $Entry.Name, $size)
+            Write-Log ("[SKIP] {0} already present ({1} bytes, hash OK)." -f $Entry.Name, $size)
             return $true
         }
-        Write-Log ("[REDO] {0} exists but SHA-256 does not match (found {1}); deleting and re-downloading." -f $Entry.Name, $sha)
+        Write-Log ("[REDO] {0} exists but hash does not match (found {1}); deleting and re-downloading." -f $Entry.Name, $sha)
         Remove-Item $dest -Force -ErrorAction Stop
     }
 
-    if (-not (Test-RemoteSize -Url $Entry.Url -ExpectedSize $Entry.Size)) {
-        Write-Log ("[ERROR] {0}: the download URL looks stale. Get a fresh link from catalog.update.microsoft.com (search the KB number, open the download dialog) and update Url/Sha256 in this script." -f $Entry.Name)
-        return $false
+    if ($Entry.Size -gt 0) {
+        if (-not (Test-RemoteSize -Url $Entry.Url -ExpectedSize $Entry.Size)) {
+            Write-Log ("[ERROR] {0}: the download URL looks stale. Get a fresh link from catalog.update.microsoft.com (search the KB number, open the download dialog) and update Url/Sha256 in this script." -f $Entry.Name)
+            return $false
+        }
+        Write-Log ("[GET] Downloading {0} ({1} bytes) ..." -f $Entry.Name, $Entry.Size)
+    } else {
+        Write-Log ("[GET] Downloading {0} ..." -f $Entry.Name)
     }
-
-    Write-Log ("[GET] Downloading {0} ({1} bytes) ..." -f $Entry.Name, $Entry.Size)
     $ok = $false
     $bitsAvailable = $null -ne (Get-Command Start-BitsTransfer -ErrorAction SilentlyContinue)
     try {
@@ -201,20 +229,125 @@ function Get-UpdateFile {
         return $false
     }
     $size = (Get-Item $dest).Length
-    if ($size -ne $Entry.Size) {
+    if (($Entry.Size -gt 0) -and ($size -ne $Entry.Size)) {
         Write-Log ("[ERROR] {0} size mismatch: got {1} bytes, expected {2}. Deleting the file." -f $Entry.Name, $size, $Entry.Size)
         Remove-Item $dest -Force -ErrorAction SilentlyContinue
         return $false
     }
-    $sha = Get-FileSha256 -Path $dest
-    if ($sha -ne $Entry.Sha256) {
-        Write-Log ("[ERROR] {0} SHA-256 mismatch (got {1}). Deleting the file." -f $Entry.Name, $sha)
+    $sha = Get-EntryHash -Entry $Entry -Path $dest
+    if ($sha -ne $expectedHash) {
+        Write-Log ("[ERROR] {0} hash mismatch (got {1}). Deleting the file." -f $Entry.Name, $sha)
         Remove-Item $dest -Force -ErrorAction SilentlyContinue
-        Write-Log ("[HINT] Download it manually from catalog.update.microsoft.com (search the KB number, open the download dialog): {0}  SHA-256 must be {1}." -f $Entry.Name, $Entry.Sha256)
+        Write-Log ("[HINT] Download it manually from catalog.update.microsoft.com (search the KB number, open the download dialog): {0}  hash must be {1}." -f $Entry.Name, $expectedHash)
         return $false
     }
-    Write-Log ("[OK] {0} downloaded and verified ({1} bytes, SHA-256 OK)." -f $Entry.Name, $size)
+    Write-Log ("[OK] {0} downloaded and verified ({1} bytes, hash OK)." -f $Entry.Name, $size)
     return $true
+}
+
+function Get-LatestCatalogUpdate {
+    # Section 34: find the newest Windows 11 24H2 x64 cumulative
+    # update in the Microsoft Update Catalog. Returns a hashtable
+    # @{ Kb; Build; UpdateId } or $null when nothing newer than the
+    # built-in update is found or the check fails for any reason
+    # (the caller then falls back to the built-in KB5132061).
+    # Preview and Hotpatch rows are excluded explicitly; the row
+    # with the highest 26100.x build wins (result order is the
+    # site's behaviour, not a guarantee).
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $query = "Cumulative Update for Windows 11 Version 24H2 for x64-based Systems"
+        $url = "https://www.catalog.update.microsoft.com/Search.aspx?q=" + [Uri]::EscapeDataString($query)
+        Write-Log "[catalog] Checking Microsoft Update Catalog for a newer 24H2 x64 cumulative update..."
+        $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        $html = [string]$resp.Content
+        $rowPattern = "id='([0-9a-fA-F-]{36})_link'[^>]*>\s*([^<]+?)\s*</a>"
+        $best = $null
+        foreach ($m in [regex]::Matches($html, $rowPattern)) {
+            $title = ($m.Groups[2].Value -replace "\s+", " ").Trim()
+            if ($title -notmatch "Cumulative Update") { continue }
+            if ($title -notmatch "version 24H2") { continue }
+            if ($title -notmatch "x64-based Systems") { continue }
+            if ($title -match "Preview|Hotpatch") { continue }
+            $km = [regex]::Match($title, "\(KB(\d+)\)\s*\(26100\.(\d+)\)")
+            if (-not $km.Success) { continue }
+            $kb = [int]$km.Groups[1].Value
+            $build = [int]$km.Groups[2].Value
+            if (($null -eq $best) -or ($build -gt $best.Build)) {
+                $best = @{ Kb = $kb; Build = $build; UpdateId = $m.Groups[1].Value }
+            }
+        }
+        if ($null -eq $best) {
+            Write-Log "[catalog] No matching cumulative update row found; using built-in KB5132061."
+            return $null
+        }
+        Write-Log ("[catalog] Latest in Catalog: KB{0} (26100.{1}); built-in is KB{2} (26100.{3})." -f $best.Kb, $best.Build, $BuiltinKb, $BuiltinBuild)
+        if ($best.Build -le $BuiltinBuild) {
+            Write-Log "[catalog] Nothing newer than the built-in update; using built-in KB5132061."
+            return $null
+        }
+        return $best
+    } catch {
+        Write-Log ("[catalog] Check failed ({0}); using built-in KB5132061." -f $_.Exception.Message)
+        return $null
+    }
+}
+
+function Get-CatalogDownloadEntries {
+    param([hashtable]$Update)
+    # POST the Catalog download dialog for the update and collect
+    # every windows11.0-kb*-x64_<sha1>.msu link (checkpoint + target
+    # when both are listed). Returns an array of file entries in
+    # Get-UpdateFile shape, or $null on any failure.
+    try {
+        $body = 'updateIDs=[{"size":0,"languages":"","uidInfo":"' + $Update.UpdateId + '","updateID":"' + $Update.UpdateId + '"}]'
+        $resp = Invoke-WebRequest -Uri "https://www.catalog.update.microsoft.com/DownloadDialog.aspx" -Method Post -Body $body -ContentType "application/x-www-form-urlencoded" -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        $html = [string]$resp.Content
+        $linkPattern = "https://[^\s'""<>]+/(windows11\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu)"
+        $entries = @()
+        $seen = @{}
+        foreach ($m in [regex]::Matches($html, $linkPattern)) {
+            $name = $m.Groups[1].Value
+            if ($seen.ContainsKey($name)) { continue }
+            $seen[$name] = $true
+            $entries += @{
+                Name     = $name
+                Url      = $m.Value
+                Sha1     = $m.Groups[3].Value.ToUpperInvariant()
+                Size     = 0
+                Required = $true
+            }
+        }
+        if ($entries.Count -eq 0) {
+            Write-Log ("[catalog] Download dialog for KB{0} listed no .msu links; using built-in KB5132061." -f $Update.Kb)
+            return $null
+        }
+        foreach ($e in $entries) {
+            Write-Log ("[catalog] KB{0} file: {1}" -f $Update.Kb, $e.Name)
+        }
+        return ,$entries
+    } catch {
+        Write-Log ("[catalog] Download dialog failed ({0}); using built-in KB5132061." -f $_.Exception.Message)
+        return $null
+    }
+}
+
+function Remove-StaleTargetMsus {
+    param([string]$UpdatesDir, [object[]]$KeepEntries)
+    # Remove target .msu files from a previous month so first-boot
+    # never sees two different targets. Only the generic
+    # windows11.0-kb*-x64_*.msu shape is touched, files in the new
+    # set are kept, and the KB5043080 checkpoint is kept (it may
+    # still be needed even when the dialog did not list it).
+    $keep = @{}
+    foreach ($e in $KeepEntries) { $keep[$e.Name] = $true }
+    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter "windows11.0-kb*-x64_*.msu" -File -ErrorAction SilentlyContinue)
+    foreach ($f in $existing) {
+        if ($keep.ContainsKey($f.Name)) { continue }
+        if ($f.Name -match "^windows11\.0-kb5043080-x64_") { continue }
+        Write-Log ("[catalog] Removing stale update file {0}." -f $f.Name)
+        Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # --- main ---
@@ -240,18 +373,40 @@ if (-not (Test-Path $updatesDir)) {
     Write-Log ("Using {0}." -f $updatesDir)
 }
 
-$failedRequired = @()
-foreach ($entry in $Files) {
-    if (-not (Get-UpdateFile -Entry $entry -UpdatesDir $updatesDir)) {
-        if ($entry.Required) { $failedRequired += $entry.Name }
+$downloadedLabel = $null
+$catalogUpdate = Get-LatestCatalogUpdate
+if ($null -ne $catalogUpdate) {
+    $catalogEntries = Get-CatalogDownloadEntries -Update $catalogUpdate
+    if ($null -ne $catalogEntries) {
+        Remove-StaleTargetMsus -UpdatesDir $updatesDir -KeepEntries $catalogEntries
+        $catalogOk = $true
+        foreach ($entry in $catalogEntries) {
+            if (-not (Get-UpdateFile -Entry $entry -UpdatesDir $updatesDir)) {
+                $catalogOk = $false
+            }
+        }
+        if ($catalogOk) {
+            $downloadedLabel = ("KB{0} (26100.{1})" -f $catalogUpdate.Kb, $catalogUpdate.Build)
+        } else {
+            Write-Log ("[catalog] KB{0} download incomplete; falling back to built-in KB5132061." -f $catalogUpdate.Kb)
+        }
     }
 }
 
-if ($failedRequired.Count -gt 0) {
-    Write-Host ("[FAIL] {0} required file(s) could not be downloaded: {1}" -f $failedRequired.Count, ($failedRequired -join ", "))
-    Write-Host "[FAIL] The first-boot automation will skip the update stage. Fix the download (see the [HINT] lines above), then run this script again."
-    exit 1
+if ($null -eq $downloadedLabel) {
+    $failedRequired = @()
+    foreach ($entry in $Files) {
+        if (-not (Get-UpdateFile -Entry $entry -UpdatesDir $updatesDir)) {
+            if ($entry.Required) { $failedRequired += $entry.Name }
+        }
+    }
+    if ($failedRequired.Count -gt 0) {
+        Write-Host ("[FAIL] {0} required file(s) could not be downloaded: {1}" -f $failedRequired.Count, ($failedRequired -join ", "))
+        Write-Host "[FAIL] The first-boot automation will skip the update stage. Fix the download (see the [HINT] lines above), then run this script again."
+        exit 1
+    }
+    $downloadedLabel = "KB5132061 (26100.9974, built-in)"
 }
 
-Write-Host ("[DONE] KB5132061 is ready in {0} and SHA-256 verified." -f $updatesDir)
+Write-Host ("[DONE] {0} is ready in {1} and hash verified." -f $downloadedLabel, $updatesDir)
 exit 0

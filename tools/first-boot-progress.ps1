@@ -42,8 +42,8 @@ $Stages = @("LANG", "FOD", "UPD1", "UPD2", "DRIVER", "DONE")
 $StageNames = @{
     "LANG"   = "安裝繁體中文語言包"
     "FOD"    = "安裝語言功能"
-    "UPD1"   = "安裝更新 KB5043080"
-    "UPD2"   = "安裝更新 KB5132061"
+    "UPD1"   = "安裝更新（checkpoint）"
+    "UPD2"   = "安裝更新（累積更新）"
     "DRIVER" = "備份網卡驅動"
     "DONE"   = "完成"
 }

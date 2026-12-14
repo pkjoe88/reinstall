@@ -532,11 +532,26 @@ try {
                         Write-Log "create-user-account: no plaintext DefaultPassword registry value to remove"
                     }
                     Set-ItemProperty -Path $WinlogonPath -Name "AutoAdminLogon" -Value "1" -Type String -ErrorAction Stop
+                    # Section 34: ForceAutoLogon=1 (same REG_SZ type
+                    # as AutoAdminLogon) so a manual sign-out does
+                    # not clear auto-logon (2026-12-14 live run:
+                    # sign out, reboot, stuck at login page), and
+                    # remove AutoLogonCount so a leftover count
+                    # cannot disable auto-logon after N logons.
+                    Set-ItemProperty -Path $WinlogonPath -Name "ForceAutoLogon" -Value "1" -Type String -ErrorAction Stop
+                    try {
+                        Remove-ItemProperty -Path $WinlogonPath -Name "AutoLogonCount" -ErrorAction Stop
+                        Write-Log "create-user-account: AutoLogonCount registry value removed"
+                    } catch {
+                        Write-Log "create-user-account: no AutoLogonCount registry value to remove"
+                    }
                     $verifyUser = $null
                     $verifyAuto = $null
+                    $verifyForce = $null
                     try { $verifyUser = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $verifyUser = $null }
                     try { $verifyAuto = (Get-ItemProperty -Path $WinlogonPath -Name "AutoAdminLogon" -ErrorAction Stop).AutoAdminLogon } catch { $verifyAuto = $null }
-                    if (($verifyUser -eq $AccountName) -and ($verifyAuto -eq "1")) {
+                    try { $verifyForce = (Get-ItemProperty -Path $WinlogonPath -Name "ForceAutoLogon" -ErrorAction Stop).ForceAutoLogon } catch { $verifyForce = $null }
+                    if (($verifyUser -eq $AccountName) -and ($verifyAuto -eq "1") -and ($verifyForce -eq "1")) {
                         Write-Log "create-user-account: auto-logon verified (user=$AccountName, password in LSA secret)"
                         $autologonSwitched = $true
                     } else {
