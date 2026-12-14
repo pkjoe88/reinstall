@@ -5,8 +5,10 @@
 # no longer clears them), starts the completion-notification
 # watcher (section 34: a dialog with a sign-out button once
 # first-boot reaches DONE), sets the logging-on user's display language to
-# zh-TW, sets region (Taiwan), time zone (Taipei) and culture
-# (zh-TW), copies the international settings to the welcome
+# zh-TW, sets the UI language override to zh-TW (section 35:
+# the language list alone left Settings in English), sets region
+# (Taiwan), time zone (Taipei) and culture (zh-TW), copies the
+# international settings to the welcome
 # screen and new users (section 33), turns off
 # the 5 Start menu switches (Personalization > Start), sets the
 # taskbar (Search icon only, Task view off, Widgets off, left
@@ -269,6 +271,36 @@ function Set-RegionTimeZoneAndCulture {
     }
 }
 
+# UI language override (CHANGES.md section 35). Setting only the
+# user language list (Set-WinUserLanguageList below) made the
+# desktop Chinese but left Settings in English on the 2026-12-14
+# live run: Get-WinUILanguageOverride returned nothing and the
+# installed UI culture stayed en-US. The override is the setting
+# Windows uses for the UI language after the next sign-in, so set
+# it explicitly to zh-TW (the canonical tag for the installed
+# pack; the language list reports it as zh-Hant-TW) and log the
+# read-back value. Idempotent; a failure is logged and skipped.
+# Callers run this before Copy-SettingsToWelcomeScreen so the
+# welcome screen copy includes the override.
+function Set-DisplayLanguageOverride {
+    try {
+        $before = Get-WinUILanguageOverride -ErrorAction Stop
+        $beforeName = "(none)"
+        if ($null -ne $before) { $beforeName = $before.Name }
+        if ($beforeName -in @("zh-TW", "zh-Hant-TW")) {
+            Write-Log ("UI language override is already {0}; nothing to do." -f $beforeName)
+            return
+        }
+        Set-WinUILanguageOverride -Language zh-TW -ErrorAction Stop
+        $after = Get-WinUILanguageOverride -ErrorAction Stop
+        $afterName = "(none)"
+        if ($null -ne $after) { $afterName = $after.Name }
+        Write-Log ("UI language override set to {0} (was {1}). It takes effect after the next sign-in." -f $afterName, $beforeName)
+    } catch {
+        Write-Log ("WARNING: could not set UI language override: {0}" -f $_.Exception.Message)
+    }
+}
+
 # Welcome screen (login page) language (CHANGES.md section 33).
 # The desktop can be zh-TW while the login page stays English,
 # because the welcome screen uses the system account's settings.
@@ -413,6 +445,7 @@ try {
     $current = (Get-WinUserLanguageList)[0].LanguageTag
     if ($current -in @("zh-TW", "zh-Hant-TW")) {
         Write-Log ("Display language is already {0}." -f $current)
+        Set-DisplayLanguageOverride
         Copy-SettingsToWelcomeScreen
         exit 0
     }
@@ -438,6 +471,7 @@ try {
     $after = (Get-WinUserLanguageList)[0].LanguageTag
     if ($after -in @("zh-TW", "zh-Hant-TW")) {
         Write-Log ("Display language is now {0}. It takes effect after the next sign-in." -f $after)
+        Set-DisplayLanguageOverride
         Copy-SettingsToWelcomeScreen
         exit 0
     }

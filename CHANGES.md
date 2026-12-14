@@ -500,6 +500,13 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：Catalog 搜尋頁 2026-12-14 在 VM 實測 GET 200，解析邏輯以同一 regex 模擬通過（最新 KB5143899／10253、Preview 列正確濾掉、Safe OS 列不誤判）；格式檢查（download-updates／first-boot-setup／create-user-account 純 ASCII＋CRLF，first-boot-logon／first-boot-progress UTF-8 BOM＋CRLF，括號平衡、無 PS7-only 語法）；與 head diff 逐行審。未實測：DownloadDialog POST（VM 出口擋 POST，目標機應可）、新補釘真下載與 DISM 安裝（UBR 是否跳到 target build）、完成通知彈窗與立即登出、ForceAutoLogon 登出自動登回；下次重灌驗證，fallback 保底是內建 KB5132061。
 - 注意：download-updates.ps1 在 kit 內，kit 已重包（EXE 不重編）；其餘腳本安裝時從 fork 抓。
 
+### 35. 顯示語言覆寫：[設定] 還是英文（2026-12-14，`tools/first-boot-logon.ps1`）
+
+- 為什麼：2026-12-14 真機驗證，桌面已繁中，但點進 [設定] 裡面還是英文。實查輸出：使用者語言清單第一個是 zh-Hant-TW、文化 zh-TW，但 `Get-WinUILanguageOverride` 是空的、InstalledUICulture 還是 en-US。腳本只用 `Set-WinUserLanguageList` 設語言清單，從未設 UI 語言覆寫；桌面看起來中文，[設定] 這種 App 仍吃 en-US。這也是 §30／§31 註記裡暫緩的「首次開機語言覆寫空白」，這次真機確認會影響 [設定]，不再暫緩。
+- 改了什麼（只改 `tools/first-boot-logon.ps1`）：新增 `Set-DisplayLanguageOverride`，先讀 `Get-WinUILanguageOverride`，已是 zh-TW／zh-Hant-TW 就跳過（冪等），否則 `Set-WinUILanguageOverride -Language zh-TW`（已安裝語言包的標準標籤；語言清單回報的是 zh-Hant-TW），設完讀回並寫 log（原值→新值），失敗只 log 不中斷。兩個呼叫點都在顯示語言確認繁中之後、`Copy-SettingsToWelcomeScreen` 之前：本來就繁中的分支、與剛設定成功的分支，讓登入頁同步也帶到覆寫。語言包未裝、要等下次登入重試時不呼叫，下次成功再設。
+- 驗證：格式檢查（UTF-8 with BOM＋CRLF、括號平衡、無 PS7-only 語法）；以 §34 head（commit 118c5155）為底 diff，只含新函數、兩個呼叫點與檔頭註解。VM 上沒有真 Windows，未真機驗；下次重灌檢查點：登出再登入後 [設定] 是中文，`Get-WinUILanguageOverride` 有值（Name 為 zh-TW），`%TEMP%\first-boot-logon.log` 有「UI language override set to ...」一行。
+- 注意：kit 不含這支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 不用重建。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
