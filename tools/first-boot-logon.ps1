@@ -2,7 +2,9 @@
 # Re-asserts the Winlogon auto-logon registry values (section 32:
 # OOBE clears them after first logon; the password is an LSA secret
 # and survives), sets the logging-on user's display language to
-# zh-TW, turns off
+# zh-TW, sets region (Taiwan), time zone (Taipei) and culture
+# (zh-TW), copies the international settings to the welcome
+# screen and new users (section 33), turns off
 # the 5 Start menu switches (Personalization > Start), sets the
 # taskbar (Search icon only, Task view off, Widgets off, left
 # aligned) and notification switches (notifications off, Do Not
@@ -202,6 +204,70 @@ function Set-AutoLogonRegistry {
     }
 }
 
+# Region, time zone and culture (CHANGES.md section 33). Nothing
+# set these before, so a clean reinstall came up United States /
+# Pacific and needed a manual fix. GeoId 237 is Taiwan; the time
+# zone id is "Taipei Standard Time" (both verified manually on
+# 2026-12-12). This runs before the display-language early exit
+# below: when the language is already zh-TW the old code exited
+# before even Set-Culture. Idempotent; each setting is logged
+# and a failure is skipped, never blocking the rest.
+function Set-RegionTimeZoneAndCulture {
+    try {
+        $geoId = (Get-WinHomeLocation).GeoId
+        if ($geoId -eq 237) {
+            Write-Log "Region already Taiwan (GeoId 237); nothing to do."
+        } else {
+            Set-WinHomeLocation -GeoId 237 -ErrorAction Stop
+            Write-Log ("Region set to Taiwan (GeoId 237, was {0})." -f $geoId)
+        }
+    } catch {
+        Write-Log ("WARNING: could not set region: {0}" -f $_.Exception.Message)
+    }
+    try {
+        $tzId = (Get-TimeZone).Id
+        if ($tzId -eq "Taipei Standard Time") {
+            Write-Log "Time zone already Taipei Standard Time; nothing to do."
+        } else {
+            Set-TimeZone -Id "Taipei Standard Time" -ErrorAction Stop
+            Write-Log ("Time zone set to Taipei Standard Time (was {0})." -f $tzId)
+        }
+    } catch {
+        Write-Log ("WARNING: could not set time zone: {0}" -f $_.Exception.Message)
+    }
+    try {
+        $culture = (Get-Culture).Name
+        if ($culture -eq "zh-TW") {
+            Write-Log "Culture already zh-TW; nothing to do."
+        } else {
+            Set-Culture -CultureInfo zh-TW -ErrorAction Stop
+            Write-Log ("Culture set to zh-TW (was {0})." -f $culture)
+        }
+    } catch {
+        Write-Log ("WARNING: could not set culture: {0}" -f $_.Exception.Message)
+    }
+}
+
+# Welcome screen (login page) language (CHANGES.md section 33).
+# The desktop can be zh-TW while the login page stays English,
+# because the welcome screen uses the system account's settings.
+# Copy-UserInternationalSettingsToSystem copies the current
+# user's language/culture/region to the welcome screen and to
+# new user accounts. It must only run once the current user's
+# display language is zh-TW, otherwise it would copy English
+# over the login page; the callers below guarantee that (already
+# zh-TW, or just set successfully). Needs an administrator token
+# (writes HKU\.DEFAULT); the RDP account is in Administrators
+# and UAC is off, and a failure is logged and skipped.
+function Copy-SettingsToWelcomeScreen {
+    try {
+        Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true -ErrorAction Stop
+        Write-Log "International settings copied to welcome screen and new users."
+    } catch {
+        Write-Log ("WARNING: could not copy settings to welcome screen: {0}" -f $_.Exception.Message)
+    }
+}
+
 try {
     Write-Log "first-boot-logon.ps1 started."
     $count = 0
@@ -215,13 +281,15 @@ try {
     Set-TaskbarAndNotificationSettings
     Repair-PowerShellShortcut
     Set-AutoLogonRegistry
+    Set-RegionTimeZoneAndCulture
     if ($count -gt $MaxAttempts) {
         Write-Log ("Giving up after {0} attempts. The display language was not set; set it in Settings > Time & language > Language." -f $MaxAttempts)
         exit 0
     }
     $current = (Get-WinUserLanguageList)[0].LanguageTag
     if ($current -in @("zh-TW", "zh-Hant-TW")) {
-        Write-Log ("Display language is already {0}. Nothing to do." -f $current)
+        Write-Log ("Display language is already {0}." -f $current)
+        Copy-SettingsToWelcomeScreen
         exit 0
     }
     Write-Log ("Current display language is {0}; setting zh-TW..." -f $current)
@@ -246,6 +314,7 @@ try {
     $after = (Get-WinUserLanguageList)[0].LanguageTag
     if ($after -in @("zh-TW", "zh-Hant-TW")) {
         Write-Log ("Display language is now {0}. It takes effect after the next sign-in." -f $after)
+        Copy-SettingsToWelcomeScreen
         exit 0
     }
     Write-Log ("WARNING: display language is still {0} after setting it." -f $after)

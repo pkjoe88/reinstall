@@ -480,6 +480,15 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（兩檔純 ASCII＋CRLF、括號平衡、無 PS7-only 語法）；P/Invoke 簽名與 `LSA_UNICODE_STRING` 長度慣例對照公開實作查證（Length＝字元數×2、MaximumLength＝（字元數＋1）×2）；流程模擬（同名帳號、config 缺失、HKLM 寫入失敗不中斷）。VM 上沒有真 Windows，LSA secret 儲存與自動登入未真機驗，下次重灌才是驗證（檢查點：重開機直接進 user 桌面、Winlogon AutoAdminLogon=1／DefaultUserName=user、registry 無明文 DefaultPassword）。
 - 注意：kit 不含這兩支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 沿用 §31，不用重建。
 
+### 33. 地區／時區／登入頁語言：first-boot 首次登入自動設台灣（2026-12-14 推，`tools/first-boot-logon.ps1`）
+
+- 為什麼：first-boot 從未設 WinHomeLocation、TimeZone 與 welcome screen，且顯示語言已是 zh-TW 時提早 exit、連 Set-Culture 都跳過。2026-12-12 乾淨重灌後地區 United States、時區 Pacific、登入頁英文，全靠手動補（Set-WinHomeLocation -GeoId 237、Set-TimeZone 'Taipei Standard Time'、Copy-UserInternationalSettingsToSystem，當天手動驗通）。不補的話每次重灌都要再手動一次。
+- 改了什麼（只改 `tools/first-boot-logon.ps1`）：
+  (a) 新增 `Set-RegionTimeZoneAndCulture`：地區台灣（GeoId 237）、時區 Taipei Standard Time、文化 zh-TW，逐項比對現值、已正確就跳過（冪等），失敗只 log 不中斷。呼叫點放在顯示語言提早 exit 之前、嘗試次數上限檢查之前，所以語言已繁中或語言包還沒裝好時也會先設好地區／時區。
+  (b) 新增 `Copy-SettingsToWelcomeScreen`：`Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true`，把目前使用者的語言／文化／地區同步到登入頁與新使用者。只在顯示語言確認 zh-TW 時呼叫（本來就繁中的分支、或剛設定成功的分支），避免把英文抄到登入頁；語言包未裝、要等下次登入重試時不呼叫，下次成功再同步。需管理員權杖（寫 HKU\.DEFAULT），RDP 帳號在 Administrators 且 UAC 關閉，失敗只 log。
+- 驗證：格式檢查（純 ASCII＋CRLF、括號平衡、無 PS7-only 語法）；與 §32 版 diff 只含上述新增與兩個呼叫點。VM 上沒有真 Windows，未真機驗；下次重灌檢查點：進桌面地區台灣、時區台北、登出後登入頁繁中，`%TEMP%\first-boot-logon.log` 有三項設定與 welcome screen 同步的 log。
+- 注意：kit 不含這支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 沿用 §31，不用重建。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
