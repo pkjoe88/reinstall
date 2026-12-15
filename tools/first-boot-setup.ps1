@@ -27,8 +27,11 @@
 #           and save it to the REINSTALL-DATA partition.
 #   DONE    Remove the scheduled task; copy the log to DATA if present.
 #           Section 36 cleanup phase A: archive the logs to
-#           C:\Windows\Logs\first-boot\ and delete the big setup
-#           residue (Windows.old, $Windows.~BT, Intel). The state
+#           C:\Windows\Logs\first-boot\, delete the big setup
+#           residue (Windows.old, $Windows.~BT, Intel) and clear the
+#           install caches on the REINSTALL-DATA partition (fod,
+#           updates, intel-nic-driver.zip and the log copy there).
+#           The state
 #           file and the root scripts stay for now: the completion
 #           watcher polls state.txt and first-boot-logon.ps1 may
 #           still retry at later logons. Phase B (a one-shot
@@ -478,7 +481,8 @@ function Invoke-DriverStage {
 
 # --- section 36: post-completion cleanup ---
 # Phase A runs inside the DONE stage (SYSTEM): archive logs, delete
-# Windows.old / $Windows.~BT / Intel. Phase B is a separate script
+# Windows.old / $Windows.~BT / Intel and clear the install caches
+# on the REINSTALL-DATA partition. Phase B is a separate script
 # written to C:\Windows\Logs\first-boot\ and run by the
 # FirstBootCleanup scheduled task at every logon; it does nothing
 # until first-boot-logon.ps1 has written logon-done.marker (display
@@ -542,6 +546,47 @@ function Remove-ResidueTree {
     }
 }
 
+function Remove-DataResidue {
+    # Section 36 (DATA part): once DONE, the install caches on the
+    # REINSTALL-DATA partition are dead weight: fod (language CAB
+    # cache), updates (cumulative update .msu), intel-nic-driver.zip
+    # (driver backup, already installed) and the first-boot-automation
+    # log copy (the archive in $CleanupDir is the keeper). Delete
+    # exactly these four items and nothing else: in preserve mode the
+    # DATA partition may hold user data. The drive letter is never
+    # assumed; Get-DataDrive finds the volume by label. Best-effort:
+    # no DATA partition or a failed delete is logged, never blocks.
+    $drive = Get-DataDrive
+    if ($null -eq $drive) {
+        Write-Log "[CLEANUP] No REINSTALL-DATA partition; DATA cleanup skipped."
+        return
+    }
+    $targets = @(
+        ("{0}:\{1}" -f $drive, $FodDirName),
+        ("{0}:\{1}" -f $drive, $UpdatesDirName),
+        ("{0}:\intel-nic-driver.zip" -f $drive)
+    )
+    # The DATA log copy only goes once the archive copy really
+    # exists, so a failed archive never loses the only log.
+    if (Test-Path (Join-Path $CleanupDir "first-boot.log")) {
+        $targets += ("{0}:\first-boot-automation" -f $drive)
+    } else {
+        Write-Log "[CLEANUP] WARNING: no archived log in $CleanupDir; keeping the DATA log copy."
+    }
+    foreach ($target in $targets) {
+        if (-not (Test-Path $target)) {
+            Write-Log ("[CLEANUP] {0} not present; nothing to delete." -f $target)
+            continue
+        }
+        try {
+            Remove-Item $target -Recurse -Force -ErrorAction Stop
+            Write-Log ("[CLEANUP] Deleted {0}." -f $target)
+        } catch {
+            Write-Log ("[CLEANUP] WARNING: could not delete {0}: {1}" -f $target, $_.Exception.Message)
+        }
+    }
+}
+
 function Invoke-CleanupPhaseA {
     $marker = Join-Path $CleanupDir "cleanup-phasea.marker"
     if (Test-Path $marker) {
@@ -552,6 +597,7 @@ function Invoke-CleanupPhaseA {
     Remove-ResidueTree -Path "$env:SystemDrive\Windows.old"
     Remove-ResidueTree -Path "$env:SystemDrive\`$Windows.~BT"
     Remove-ResidueTree -Path "$env:SystemDrive\Intel"
+    Remove-DataResidue
     try {
         Set-Content -Path $marker -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force
     } catch { }
