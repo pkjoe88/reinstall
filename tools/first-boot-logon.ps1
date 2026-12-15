@@ -25,6 +25,10 @@
 # next logon (at most 5 attempts). The display language takes
 # effect after the next sign-in.
 #
+# On success it also drops logon-done.marker in
+# C:\Windows\Logs\first-boot\ (section 36), which releases the
+# phase B cleanup task to remove the root scripts and state dir.
+#
 # Log: %TEMP%\first-boot-logon.log
 # This script is UTF-8 with BOM and CRLF endings (the completion
 # dialog text is Traditional Chinese).
@@ -32,12 +36,30 @@
 $LogFile = Join-Path $env:TEMP "first-boot-logon.log"
 $CountFile = Join-Path $env:TEMP "first-boot-logon.count"
 $MaxAttempts = 5
+$LogonDoneMarker = "$env:SystemDrive\Windows\Logs\first-boot\logon-done.marker"
 
 function Write-Log {
     param([string]$Message)
     $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
     Write-Host $line
     try { Add-Content -Path $LogFile -Value $line -Encoding ascii -ErrorAction Stop } catch { }
+}
+
+
+# Section 36: tell the phase B cleanup task the logon script is
+# done for good, so it may delete C:\first-boot-logon.ps1 and the
+# other root residue at this logon. Only called on the success
+# paths; if the language never sets, no marker and nothing is
+# deleted, so a manual re-run stays possible.
+function Write-LogonDoneMarker {
+    try {
+        $dir = Split-Path $LogonDoneMarker -Parent
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        Set-Content -Path $LogonDoneMarker -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force -ErrorAction Stop
+        Write-Log "Wrote logon-done marker for cleanup phase B."
+    } catch {
+        Write-Log ("WARNING: could not write logon-done marker: {0}" -f $_.Exception.Message)
+    }
 }
 
 function Register-RunOnce {
@@ -447,6 +469,7 @@ try {
         Write-Log ("Display language is already {0}." -f $current)
         Set-DisplayLanguageOverride
         Copy-SettingsToWelcomeScreen
+        Write-LogonDoneMarker
         exit 0
     }
     Write-Log ("Current display language is {0}; setting zh-TW..." -f $current)
@@ -473,6 +496,7 @@ try {
         Write-Log ("Display language is now {0}. It takes effect after the next sign-in." -f $after)
         Set-DisplayLanguageOverride
         Copy-SettingsToWelcomeScreen
+        Write-LogonDoneMarker
         exit 0
     }
     Write-Log ("WARNING: display language is still {0} after setting it." -f $after)

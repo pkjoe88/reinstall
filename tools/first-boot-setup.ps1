@@ -26,6 +26,14 @@
 #   DRIVER  Run backup-nic-driver.ps1: export the NIC driver in use
 #           and save it to the REINSTALL-DATA partition.
 #   DONE    Remove the scheduled task; copy the log to DATA if present.
+#           Section 36 cleanup phase A: archive the logs to
+#           C:\Windows\Logs\first-boot\ and delete the big setup
+#           residue (Windows.old, $Windows.~BT, Intel). The state
+#           file and the root scripts stay for now: the completion
+#           watcher polls state.txt and first-boot-logon.ps1 may
+#           still retry at later logons. Phase B (a one-shot
+#           FirstBootCleanup task at logon) removes them once the
+#           logon script reports success via a marker file.
 #
 # Any stage may be skipped (missing files, no network). Failures are
 # logged and never block the desktop. When DISM reports that an
@@ -53,6 +61,10 @@ $StateDir = "$env:SystemDrive\first-boot-automation"
 $StateFile = Join-Path $StateDir "state.txt"
 $LogFile = Join-Path $StateDir "first-boot.log"
 $TaskName = "FirstBootAutomation"
+$CleanupTaskName = "FirstBootCleanup"
+$CleanupDir = "$env:SystemDrive\Windows\Logs\first-boot"
+$CleanupScriptPath = Join-Path $CleanupDir "first-boot-cleanup.ps1"
+$LogonDoneMarker = Join-Path $CleanupDir "logon-done.marker"
 $ScriptPath = "$env:SystemDrive\first-boot-setup.ps1"
 $LogonScriptPath = "$env:SystemDrive\first-boot-logon.ps1"
 $ProgressScriptPath = "$env:SystemDrive\first-boot-progress.ps1"
@@ -463,6 +475,170 @@ function Invoke-DriverStage {
     }
 }
 
+
+# --- section 36: post-completion cleanup ---
+# Phase A runs inside the DONE stage (SYSTEM): archive logs, delete
+# Windows.old / $Windows.~BT / Intel. Phase B is a separate script
+# written to C:\Windows\Logs\first-boot\ and run by the
+# FirstBootCleanup scheduled task at every logon; it does nothing
+# until first-boot-logon.ps1 has written logon-done.marker (display
+# language confirmed zh-TW), then removes the root scripts, the
+# state directory and itself (the task). Splitting it this way
+# keeps state.txt alive for the completion watcher and keeps the
+# logon script alive for its RunOnce retries. Every step is
+# best-effort: a cleanup failure is logged and never blocks DONE
+# or the completion dialog. Markers make each phase run once.
+
+function Save-LogArchive {
+    try {
+        if (-not (Test-Path $CleanupDir)) { New-Item -ItemType Directory -Force -Path $CleanupDir | Out-Null }
+        # The logon script runs as the user and must be able to drop
+        # logon-done.marker here; grant Users modify on this folder
+        # only (it holds logs and markers, nothing sensitive).
+        & icacls.exe $CleanupDir /grant "*S-1-5-32-545:(OI)(CI)M" /Q 2>&1 | Out-Null
+        if (Test-Path $LogFile) { Copy-Item $LogFile (Join-Path $CleanupDir "first-boot.log") -Force }
+        if (Test-Path $StateFile) { Copy-Item $StateFile (Join-Path $CleanupDir "state.txt") -Force }
+        Write-Log ("[CLEANUP] Logs archived to {0}." -f $CleanupDir)
+    } catch {
+        Write-Log ("[CLEANUP] WARNING: could not archive logs: {0}" -f $_.Exception.Message)
+    }
+}
+
+function Remove-ResidueTree {
+    param([string]$Path)
+    if (-not (Test-Path $Path)) {
+        Write-Log ("[CLEANUP] {0} not present; nothing to delete." -f $Path)
+        return
+    }
+    Write-Log ("[CLEANUP] Deleting {0} (this can take minutes for Windows.old)..." -f $Path)
+    $started = Get-Date
+    try {
+        # Windows.old / $Windows.~BT are owned by TrustedInstaller;
+        # plain Remove-Item fails on most files. Take ownership,
+        # grant Administrators full control, mirror an empty folder
+        # over the tree with robocopy (handles long paths; /XJ does
+        # not follow junctions), then remove the empty root.
+        & takeown.exe /F $Path /R /D Y 2>&1 | Out-Null
+        Write-Log ("[CLEANUP] takeown {0} exit {1}." -f $Path, $LASTEXITCODE)
+        & icacls.exe $Path /grant "*S-1-5-32-544:F" /T /C /Q 2>&1 | Out-Null
+        Write-Log ("[CLEANUP] icacls {0} exit {1}." -f $Path, $LASTEXITCODE)
+        $emptyDir = Join-Path $CleanupDir "empty"
+        if (-not (Test-Path $emptyDir)) { New-Item -ItemType Directory -Force -Path $emptyDir | Out-Null }
+        & robocopy.exe $emptyDir $Path /MIR /XJ /NFL /NDL /NJH /NJS /NP /R:1 /W:1 2>&1 | Out-Null
+        $roboCode = $LASTEXITCODE
+        Write-Log ("[CLEANUP] robocopy mirror {0} exit {1} (0-7 is success)." -f $Path, $roboCode)
+        & cmd.exe /c ("rd /s /q `"{0}`"" -f $Path) 2>&1 | Out-Null
+        if (Test-Path $Path) {
+            Remove-Item $Path -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        Write-Log ("[CLEANUP] WARNING: deleting {0} raised: {1}" -f $Path, $_.Exception.Message)
+    }
+    $elapsed = [int]((Get-Date) - $started).TotalSeconds
+    if (Test-Path $Path) {
+        Write-Log ("[CLEANUP] WARNING: {0} still exists after {1}s; leaving it for manual deletion." -f $Path, $elapsed)
+    } else {
+        Write-Log ("[CLEANUP] Deleted {0} in {1}s." -f $Path, $elapsed)
+    }
+}
+
+function Invoke-CleanupPhaseA {
+    $marker = Join-Path $CleanupDir "cleanup-phasea.marker"
+    if (Test-Path $marker) {
+        Write-Log "[CLEANUP] Phase A already ran (marker present); skipping."
+        return
+    }
+    Save-LogArchive
+    Remove-ResidueTree -Path "$env:SystemDrive\Windows.old"
+    Remove-ResidueTree -Path "$env:SystemDrive\`$Windows.~BT"
+    Remove-ResidueTree -Path "$env:SystemDrive\Intel"
+    try {
+        Set-Content -Path $marker -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force
+    } catch { }
+    Save-LogArchive
+}
+
+function Register-CleanupTask {
+    # Phase B script: runs as SYSTEM at every logon, exits quietly
+    # until the logon script's success marker exists.
+    $cleanup = @'
+$CleanupDir = "$env:SystemDrive\Windows\Logs\first-boot"
+$LogFile = Join-Path $CleanupDir "cleanup.log"
+function Write-CleanupLog {
+    param([string]$Message)
+    $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message)
+    try { Add-Content -Path $LogFile -Value $line -Encoding ascii -ErrorAction Stop } catch { }
+}
+try {
+    if (Test-Path (Join-Path $CleanupDir "cleanup.marker")) { exit 0 }
+    if (-not (Test-Path (Join-Path $CleanupDir "logon-done.marker"))) { exit 0 }
+    # Give the completion watcher (20s poll) time to see DONE in
+    # state.txt before the state directory disappears.
+    Start-Sleep -Seconds 60
+    Write-CleanupLog "Phase B cleanup starting (logon script reported success)."
+    $stateDir = "$env:SystemDrive\first-boot-automation"
+    try {
+        if (Test-Path (Join-Path $stateDir "first-boot.log")) {
+            Copy-Item (Join-Path $stateDir "first-boot.log") (Join-Path $CleanupDir "first-boot.log") -Force
+        }
+        if (Test-Path (Join-Path $stateDir "state.txt")) {
+            Copy-Item (Join-Path $stateDir "state.txt") (Join-Path $CleanupDir "state.txt") -Force
+        }
+        Get-ChildItem "$env:SystemDrive\Users\*\AppData\Local\Temp\first-boot-logon.log" -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path $CleanupDir "first-boot-logon.log") -Force }
+    } catch {
+        Write-CleanupLog ("WARNING: final log archive failed: {0}" -f $_.Exception.Message)
+    }
+    $rootFiles = @(
+        "backup-nic-driver.ps1",
+        "create-user-account.conf",
+        "first-boot-logon.ps1",
+        "first-boot-progress.ps1",
+        "first-boot-setup.ps1",
+        "windows-first-boot.bat"
+    )
+    foreach ($name in $rootFiles) {
+        $path = Join-Path $env:SystemDrive $name
+        try {
+            if (Test-Path $path) {
+                Remove-Item $path -Force -ErrorAction Stop
+                Write-CleanupLog ("Deleted {0}." -f $path)
+            }
+        } catch {
+            Write-CleanupLog ("WARNING: could not delete {0}: {1}" -f $path, $_.Exception.Message)
+        }
+    }
+    try {
+        if (Test-Path $stateDir) {
+            Remove-Item $stateDir -Recurse -Force -ErrorAction Stop
+            Write-CleanupLog ("Deleted {0}." -f $stateDir)
+        }
+    } catch {
+        Write-CleanupLog ("WARNING: could not delete {0}: {1}" -f $stateDir, $_.Exception.Message)
+    }
+    Set-Content -Path (Join-Path $CleanupDir "cleanup.marker") -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force
+    & schtasks.exe /delete /tn "FirstBootCleanup" /f 2>&1 | Out-Null
+    & schtasks.exe /delete /tn "FirstBootAutomation" /f 2>&1 | Out-Null
+    Write-CleanupLog "Phase B cleanup finished; scheduled tasks removed. Logs stay in this folder."
+} catch {
+    Write-CleanupLog ("FAILED: {0}" -f $_.Exception.Message)
+}
+'@
+    try {
+        if (-not (Test-Path $CleanupDir)) { New-Item -ItemType Directory -Force -Path $CleanupDir | Out-Null }
+        Set-Content -Path $CleanupScriptPath -Value $cleanup -Encoding ascii -Force -ErrorAction Stop
+        $action = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $CleanupScriptPath"
+        $r = & schtasks.exe /create /tn $CleanupTaskName /tr $action /sc onlogon /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) {
+            Write-Log ("[CLEANUP] Registered scheduled task '{0}' (SYSTEM, at logon) for phase B." -f $CleanupTaskName)
+        } else {
+            Write-Log ("[CLEANUP] WARNING: could not register '{0}': {1}" -f $CleanupTaskName, $r)
+        }
+    } catch {
+        Write-Log ("[CLEANUP] WARNING: phase B setup failed: {0}" -f $_.Exception.Message)
+    }
+}
+
 function Invoke-DoneStage {
     Write-Log "[DONE] First-boot automation finished."
     try {
@@ -484,6 +660,8 @@ function Invoke-DoneStage {
             Write-Log ("WARNING: could not copy the log to DATA: {0}" -f $_.Exception.Message)
         }
     }
+    try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
+    try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."
 }
 

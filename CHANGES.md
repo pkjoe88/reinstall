@@ -507,6 +507,15 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（UTF-8 with BOM＋CRLF、括號平衡、無 PS7-only 語法）；以 §34 head（commit 118c5155）為底 diff，只含新函數、兩個呼叫點與檔頭註解。VM 上沒有真 Windows，未真機驗；下次重灌檢查點：登出再登入後 [設定] 是中文，`Get-WinUILanguageOverride` 有值（Name 為 zh-TW），`%TEMP%\first-boot-logon.log` 有「UI language override set to ...」一行。
 - 注意：kit 不含這支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 不用重建。
 
+### 36. first-boot 完成後自動清理（2026-12-15，`tools/first-boot-setup.ps1`、`tools/first-boot-logon.ps1`）
+
+- 為什麼：2026-12-15 重灌驗證完成（§34／§35，介面中文），C: 根目錄殘留 `$Windows.~BT`、`Windows.old`、`Intel`、`first-boot-automation` 資料夾與 6 個根目錄腳本／設定檔。阿達拍板「自動清理加進腳本，這次先手動清」。
+- 改了什麼（清理分兩階段，失敗只 log、不擋 DONE 與完成通知）：
+  (a) Phase A 在 DONE 階段（SYSTEM）跑：先把 first-boot.log／state.txt 存一份到 `C:\Windows\Logs\first-boot\`（DATA 那份照舊），再刪 `Windows.old`、`$Windows.~BT`、`Intel`。刪除法：takeown＋icacls 授權 Administrators，再 robocopy 空資料夾鏡像（`/MIR /XJ` 不跟 junction、處理長路徑）後 rd；不用 cleanmgr（要預設 StateFlags、LTSC 上行為不穩）也不用 DISM 元件清理（那清 WinSxS、不清 Windows.old）。marker 防重跑。
+  (b) Phase B 是 DONE 階段寫出的 `C:\Windows\Logs\first-boot\first-boot-cleanup.ps1`＋排程任務 FirstBootCleanup（SYSTEM、每次登入觸發）：等 `first-boot-logon.ps1` 成功設好顯示語言、寫下 logon-done.marker 才動作（先等 60 秒讓完成通知 watcher 讀到 state.txt 的 DONE），存最後一份 log 後刪根目錄 6 檔（backup-nic-driver.ps1、create-user-account.conf、first-boot-logon.ps1、first-boot-progress.ps1、first-boot-setup.ps1、windows-first-boot.bat）與 `first-boot-automation` 資料夾，寫 cleanup.marker 並註銷 FirstBootCleanup／FirstBootAutomation 兩個排程。分兩階段是因為 state.txt 要留給完成通知 watcher 輪詢、logon 腳本可能還要 RunOnce 重試（最多 5 次登入），DONE 當下全刪會弄壞這兩件事。語言一直設不好就沒有 marker、Phase B 不刪，保留手動重跑的可能。`inetpub`／`PerfLogs` 是系統的，不動；log 永久留 `C:\Windows\Logs\first-boot\` 可查。
+- 驗證：格式檢查（first-boot-setup 純 ASCII＋CRLF、first-boot-logon UTF-8 BOM＋CRLF、括號平衡、無 PS7-only 語法）；與 §35 head diff 為純新增。VM 上沒有真 Windows，takeown／icacls／robocopy 刪 Windows.old 的實際效果、Phase B 排程觸發與 marker 時序都未真機驗；下次重灌檢查點：DONE 後 Windows.old／$Windows.~BT／Intel 消失、完成通知照常彈、登入後根目錄 6 檔與 first-boot-automation 消失、`C:\Windows\Logs\first-boot\` 有 log 與 cleanup.marker、排程任務兩個都不在。
+- 注意：kit 不含這兩支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 不用重建。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
