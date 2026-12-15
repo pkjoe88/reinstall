@@ -638,6 +638,7 @@ try {
     $rootFiles = @(
         "backup-nic-driver.ps1",
         "create-user-account.conf",
+        "create-user-account.pw",
         "first-boot-logon.ps1",
         "first-boot-progress.ps1",
         "first-boot-setup.ps1",

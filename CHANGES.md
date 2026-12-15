@@ -516,6 +516,16 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（first-boot-setup 純 ASCII＋CRLF、first-boot-logon UTF-8 BOM＋CRLF、括號平衡、無 PS7-only 語法）；與 §35 head diff 為純新增。VM 上沒有真 Windows，takeown／icacls／robocopy 刪 Windows.old 的實際效果、Phase B 排程觸發與 marker 時序都未真機驗；下次重灌檢查點：DONE 後 Windows.old／$Windows.~BT／Intel 消失、DATA 上 fod／updates／intel-nic-driver.zip／first-boot-automation 消失（其他檔案不動）、完成通知照常彈、登入後根目錄 6 檔與 first-boot-automation 消失、`C:\Windows\Logs\first-boot\` 有 log 與 cleanup.marker、排程任務兩個都不在。
 - 注意：kit 不含這兩支腳本（trans.sh 安裝時從 fork 抓），GUI 未改，EXE 與 kit 不用重建。
 
+### 37. 自動登入修復：PasswordLess=0、DefaultDomainName、首次登入重存 LSA secret（2026-12-15，`tools/create-user-account.ps1`、`tools/first-boot-logon.ps1`、`tools/first-boot-setup.ps1`）
+
+- 為什麼：2026-12-15 真機重灌（§34／§35 驗通、UBR 10253）後自動登入仍不通，實體螢幕停登入頁、RDP 可登入。逐項實查三個原因：(1) `DevicePasswordLessBuildVersion=2`（Windows 11 預設的 Windows Hello 無密碼強制），Winlogon 直接忽略 AutoAdminLogon 並在重開機時把它改回 0（手動補 AutoAdminLogon=1＋DefaultUserName=user 重開，變 0，Security log 無 4625 失敗，代表根本沒嘗試）；改 0 後才有嘗試。(2) `DefaultDomainName` 從未設定。(3) 補齊後開機顯示「登入密碼不正確」：§32 在 SetupComplete 存的 LSA secret 活不過 OOBE／首次登入（§32 假設 secret 不會被 OOBE 清，這次證明不成立；secret 當時存完有讀回驗證、同一密碼也建了帳號且 RDP 登得進去，所以不是存法格式錯，是之後被清掉或覆寫）。阿達用 netplwiz 取消勾選重設密碼後自動登入通了，證明 LSA DefaultPassword 正確存法有效。
+- 改了什麼：
+  (a) `tools/create-user-account.ps1` Phase B：加寫 DefaultDomainName（電腦名）與 DevicePasswordLessBuildVersion=0（PasswordLess\Device 機碼不存在就建），驗證納入這兩項；安全門不變。`create-user-account.pw` 不再讀完就刪：Phase B 成功時保留到首次登入（給 (b) 重存 secret），不成功才刪。
+  (b) `tools/first-boot-logon.ps1`：首次登入（OOBE 之後）先從 `C:\create-user-account.pw` 解碼（base64 UTF-16LE、去 Password／AdministratorPassword 後綴，跟 §28 同規則）重存 LSA secret（同一套 advapi32 P/Invoke，存完讀回比對，密碼不 log），成功後刪 .pw 檔，失敗保留等下次登入重試；.pw 不存在（modify_os 路徑）只補 registry。registry 補設加 DefaultDomainName 與 DevicePasswordLessBuildVersion=0，冪等判斷納入；secret 重存不受 registry 已正確的提早跳過影響（.pw 在就重存）。
+  (c) `tools/first-boot-setup.ps1` §36 Phase B 清理清單加 `create-user-account.pw` 當保底（logon 腳本沒成功刪時，清理階段刪掉，不留密碼檔在根目錄）。
+- 驗證：格式檢查（create-user-account／first-boot-setup 純 ASCII＋CRLF、first-boot-logon UTF-8 BOM＋CRLF、括號平衡、無 PS7-only 語法）；diff 範圍審。VM 上沒有真 Windows，未真機驗；下次重灌檢查點：實體螢幕開機直進 user 桌面（不停登入頁、不顯示密碼不正確）、登出自動登回、Winlogon AutoAdminLogon 維持 1／DefaultUserName=user／DefaultDomainName=電腦名／ForceAutoLogon=1、DevicePasswordLessBuildVersion=0、registry 無明文 DefaultPassword、C: 根目錄無 create-user-account.pw、`%TEMP%\first-boot-logon.log` 有 LSA re-store 與 .pw deleted 兩行。
+- 注意：kit 不含這三支腳本（trans.sh 安裝時從 fork 抓），EXE 與 kit 不用重建。代價：.pw（base64 混淆，跟應答檔同等級）在首次登入前留在 C: 根目錄，比 §32 多留一段時間；首次登入重存成功即刪，清理階段保底刪。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

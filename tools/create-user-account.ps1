@@ -55,8 +55,13 @@
 # The password lives in memory only: it is never written to any log,
 # never printed, and cleared before the script exits. The one exception
 # is C:\create-user-account.pw, written by trans.sh (base64, same
-# obfuscation as the answer file itself); this script deletes it right
-# after reading, and again on exit if it is still there.
+# obfuscation as the answer file itself). Section 37: when Phase B
+# succeeds the file is KEPT until first logon, where
+# first-boot-logon.ps1 re-stores the LSA secret from it and deletes
+# it (the secret stored here does not survive OOBE / first logon;
+# see Phase B below). When Phase B does not succeed, or the file was
+# never needed, it is deleted on exit as before. The section 36
+# cleanup task also deletes it as a backstop.
 #
 # Order (each step verifies before the next one runs):
 #   A. Make sure the RDP account exists and is in Administrators.
@@ -70,9 +75,18 @@
 #      Why not plaintext: OOBE clears the AutoLogon registry values
 #      after first logon (verified live 2026-12-12: values set and
 #      verified at SetupComplete were empty after OOBE), so plaintext
-#      auto-logon did not survive. The LSA secret is not cleared by
-#      OOBE; first-boot-logon.ps1 re-asserts the two registry values
-#      at first logon.
+#      auto-logon did not survive. Section 32 assumed the LSA secret
+#      survives OOBE; the 2026-12-15 live run disproved that (see
+#      section 37 in CHANGES.md): the secret stored and read back
+#      verified here was gone or wrong by the time auto-logon was
+#      tried, and the sign-in screen said the password was
+#      incorrect. first-boot-logon.ps1 therefore re-stores the
+#      secret at first logon from C:\create-user-account.pw and
+#      re-asserts the registry values. Phase B also sets
+#      DefaultDomainName (computer name) and
+#      DevicePasswordLessBuildVersion=0: the stock value 2
+#      (Windows Hello passwordless enforcement) makes Winlogon
+#      ignore AutoAdminLogon entirely and reset it to 0.
 #   C. Delete the SSH account -- only if A and B both verified. If the
 #      RDP account is not ready or auto-logon still points at the SSH
 #      account, the SSH account is left alone (better an extra account
@@ -167,9 +181,10 @@ function Get-PasswordFromPwFile {
     # Secondary source. trans.sh step 8 writes the stage-1 password
     # (the same base64 that went into the answer file) to
     # C:\create-user-account.pw. This covers the Administrator branch,
-    # where there is no Winlogon DefaultPassword. The file is deleted
-    # right after reading -- whether the decode worked or not -- so the
-    # password does not stay on disk. Returns the same hashtable as
+    # where there is no Winlogon DefaultPassword. Section 37: the
+    # file is NOT deleted here; the caller deletes it on exit unless
+    # Phase B succeeded, in which case first-boot-logon.ps1 consumes
+    # and deletes it at first logon. Returns the same hashtable as
     # Get-PasswordFromValue, or $null when the file is missing,
     # unreadable, empty, or undecodable.
     if (-not (Test-Path -LiteralPath $PwFilePath)) { return $null }
@@ -178,8 +193,6 @@ function Get-PasswordFromPwFile {
         $raw = Get-Content -LiteralPath $PwFilePath -Raw -ErrorAction Stop
     } catch {
         $raw = $null
-    } finally {
-        try { Remove-Item -LiteralPath $PwFilePath -Force -ErrorAction Stop } catch { }
     }
     if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
     return Get-PasswordFromValue -Base64Value $raw.Trim()
@@ -429,6 +442,7 @@ public static class ReinstallLsaSecret
     }
 }
 
+$autologonSwitched = $false
 try {
     if (-not (Test-Path $LogDir)) {
         New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
@@ -492,7 +506,6 @@ try {
     }
 
     # ---- Phase B: switch Winlogon auto-logon to the RDP account ----
-    $autologonSwitched = $false
     if (-not $userReady) {
         Write-Log ("create-user-account: {0} account not ready, skip auto-logon switch and ssh account deletion" -f $AccountName)
     } else {
@@ -545,13 +558,32 @@ try {
                     } catch {
                         Write-Log "create-user-account: no AutoLogonCount registry value to remove"
                     }
+                    # Section 37: DefaultDomainName was never set and
+                    # DevicePasswordLessBuildVersion was 2 (stock
+                    # Windows 11 Windows Hello passwordless
+                    # enforcement). With 2, Winlogon ignores
+                    # AutoAdminLogon and resets it to 0 on reboot
+                    # (2026-12-15 live: set 1 by hand, reboot,
+                    # AutoAdminLogon=0, no failed-logon event).
+                    # netplwiz only worked after setting it to 0.
+                    Set-ItemProperty -Path $WinlogonPath -Name "DefaultDomainName" -Value $env:COMPUTERNAME -Type String -ErrorAction Stop
+                    $passwordLessPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device"
+                    if (-not (Test-Path $passwordLessPath)) {
+                        New-Item -Path $passwordLessPath -Force -ErrorAction Stop | Out-Null
+                    }
+                    Set-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -Value 0 -Type DWord -ErrorAction Stop
+                    Write-Log "create-user-account: DefaultDomainName set to computer name, DevicePasswordLessBuildVersion set to 0"
                     $verifyUser = $null
                     $verifyAuto = $null
                     $verifyForce = $null
+                    $verifyDomain = $null
+                    $verifyPasswordLess = $null
                     try { $verifyUser = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $verifyUser = $null }
                     try { $verifyAuto = (Get-ItemProperty -Path $WinlogonPath -Name "AutoAdminLogon" -ErrorAction Stop).AutoAdminLogon } catch { $verifyAuto = $null }
                     try { $verifyForce = (Get-ItemProperty -Path $WinlogonPath -Name "ForceAutoLogon" -ErrorAction Stop).ForceAutoLogon } catch { $verifyForce = $null }
-                    if (($verifyUser -eq $AccountName) -and ($verifyAuto -eq "1") -and ($verifyForce -eq "1")) {
+                    try { $verifyDomain = (Get-ItemProperty -Path $WinlogonPath -Name "DefaultDomainName" -ErrorAction Stop).DefaultDomainName } catch { $verifyDomain = $null }
+                    try { $verifyPasswordLess = (Get-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -ErrorAction Stop).DevicePasswordLessBuildVersion } catch { $verifyPasswordLess = $null }
+                    if (($verifyUser -eq $AccountName) -and ($verifyAuto -eq "1") -and ($verifyForce -eq "1") -and ($verifyDomain -eq $env:COMPUTERNAME) -and ($verifyPasswordLess -eq 0)) {
                         Write-Log "create-user-account: auto-logon verified (user=$AccountName, password in LSA secret)"
                         $autologonSwitched = $true
                     } else {
@@ -603,7 +635,16 @@ try {
     $script:plainPassword = $null
     Write-Log "create-user-account: done"
     if (Test-Path -LiteralPath $PwFilePath) {
-        Remove-Item -LiteralPath $PwFilePath -Force -ErrorAction SilentlyContinue
+        if ($autologonSwitched) {
+            # Section 37: keep the .pw file until first logon;
+            # first-boot-logon.ps1 re-stores the LSA secret from it
+            # (the secret stored at SetupComplete does not survive
+            # OOBE / first logon) and deletes the file. The section
+            # 36 cleanup task deletes it as a backstop.
+            Write-Log "create-user-account: keeping create-user-account.pw for first-logon LSA re-store"
+        } else {
+            Remove-Item -LiteralPath $PwFilePath -Force -ErrorAction SilentlyContinue
+        }
     }
     if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue

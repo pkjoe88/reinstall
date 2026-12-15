@@ -1,8 +1,11 @@
 ﻿# first-boot-logon.ps1
-# Re-asserts the Winlogon auto-logon registry values (section 32:
-# OOBE clears them after first logon; the password is an LSA secret
-# and survives; section 34 adds ForceAutoLogon so a manual sign-out
-# no longer clears them), starts the completion-notification
+# Re-asserts the Winlogon auto-logon registry values and re-stores
+# the auto-logon password LSA secret (section 32: OOBE clears the
+# registry values after first logon; section 37: the LSA secret
+# stored at SetupComplete does not survive OOBE / first logon
+# either, so it is re-stored here from C:\create-user-account.pw,
+# which is then deleted; section 34 adds ForceAutoLogon so a manual
+# sign-out no longer clears them), starts the completion-notification
 # watcher (section 34: a dialog with a sign-out button once
 # first-boot reaches DONE), sets the logging-on user's display language to
 # zh-TW, sets the UI language override to zh-TW (section 35:
@@ -188,19 +191,209 @@ function Repair-PowerShellShortcut {
     }
 }
 
-# Auto-logon registry values (CHANGES.md section 32). OOBE clears the
+# Auto-logon (CHANGES.md sections 32 and 37). OOBE clears the
 # Winlogon AutoLogon registry values after first logon, so the values
-# create-user-account.ps1 set at SetupComplete do not survive. The
-# password itself is an LSA secret (not cleared by OOBE); only the
-# two registry values need re-asserting here, at first logon. The
-# account name comes from C:\create-user-account.conf (written by
-# trans.sh), falling back to "user" when the file or the value is
-# missing or invalid. Writing HKLM needs an administrator token: the
-# RDP account is in Administrators and UAC is off (EnableLUA=0), so
-# this normally succeeds; a failure is logged and skipped, never
-# blocking the display-language work below. Idempotent: values that
-# are already correct are left alone.
+# create-user-account.ps1 set at SetupComplete do not survive.
+# Section 32 assumed the LSA secret survives; the 2026-12-15 live
+# run disproved that: registry values re-asserted by hand plus
+# DevicePasswordLessBuildVersion 2->0 made Winlogon try auto-logon,
+# and the sign-in screen said the password was incorrect, even
+# though the secret had been stored and read back verified at
+# SetupComplete and the same password created the account. Setting
+# the password again through netplwiz fixed it. So the secret is
+# re-stored here, at first logon (after OOBE), from
+# C:\create-user-account.pw (base64, same value trans.sh put in the
+# answer file; create-user-account.ps1 keeps it for this when its
+# Phase B succeeded). The .pw file is deleted after a successful
+# re-store; on failure it is kept for the next logon retry, and the
+# section 36 cleanup task deletes it as a backstop. When the .pw
+# file is missing (modify_os path), only the registry values are
+# re-asserted, as before.
+# Also re-asserted (section 37): DefaultDomainName (computer name,
+# never set before) and DevicePasswordLessBuildVersion=0 (stock 2
+# is Windows Hello passwordless enforcement; Winlogon then ignores
+# AutoAdminLogon and resets it to 0 on reboot, with no failed-logon
+# event -- seen live 2026-12-15).
+# The account name comes from C:\create-user-account.conf (written
+# by trans.sh), falling back to "user" when the file or the value
+# is missing or invalid. Writing HKLM and storing an LSA secret
+# need an administrator token: the RDP account is in Administrators
+# and UAC is off (EnableLUA=0), so this normally succeeds; a failure
+# is logged and skipped, never blocking the display-language work
+# below. Idempotent: registry values that are already correct are
+# left alone, but the secret re-store runs whenever the .pw file is
+# present, even if the registry already looks right.
+
+function Set-AutoLogonSecret {
+    # Store the auto-logon password as an LSA secret named
+    # "DefaultPassword" (the netplwiz / Sysinternals Autologon
+    # method; CHANGES.md section 32). Winlogon reads the secret when
+    # AutoAdminLogon=1 and no plaintext DefaultPassword registry value
+    # exists. Returns 0 on success (stored and read back verified
+    # inside the C# helper; the password never comes back into
+    # PowerShell), a positive Win32 error code on API failure, or -1
+    # when the read-back does not match or the helper cannot run.
+    # LSA_UNICODE_STRING lengths are in bytes: Length excludes the
+    # null terminator, MaximumLength includes it.
+    param([string]$Password)
+    if ([string]::IsNullOrEmpty($Password)) { return -1 }
+    try {
+        if (-not ("ReinstallLsaSecret" -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ReinstallLsaSecret
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LSA_UNICODE_STRING
+    {
+        public ushort Length;        // bytes, excluding null terminator
+        public ushort MaximumLength; // bytes, including null terminator
+        public IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LSA_OBJECT_ATTRIBUTES
+    {
+        public int Length;
+        public IntPtr RootDirectory;
+        public IntPtr ObjectName;
+        public uint Attributes;
+        public IntPtr SecurityDescriptor;
+        public IntPtr SecurityQualityOfService;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint LsaOpenPolicy(ref LSA_UNICODE_STRING SystemName, ref LSA_OBJECT_ATTRIBUTES ObjectAttributes, uint DesiredAccess, out IntPtr PolicyHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint LsaStorePrivateData(IntPtr PolicyHandle, ref LSA_UNICODE_STRING KeyName, ref LSA_UNICODE_STRING PrivateData);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern uint LsaRetrievePrivateData(IntPtr PolicyHandle, ref LSA_UNICODE_STRING KeyName, out IntPtr PrivateData);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaFreeMemory(IntPtr Buffer);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaClose(IntPtr PolicyHandle);
+
+    [DllImport("advapi32.dll")]
+    private static extern uint LsaNtStatusToWinError(uint Status);
+
+    private const uint POLICY_GET_PRIVATE_INFORMATION = 0x00000004;
+    private const uint POLICY_CREATE_SECRET = 0x00000020;
+
+    private static LSA_UNICODE_STRING InitString(string s)
+    {
+        LSA_UNICODE_STRING u = new LSA_UNICODE_STRING();
+        u.Buffer = Marshal.StringToHGlobalUni(s);
+        u.Length = (ushort)(s.Length * 2);
+        u.MaximumLength = (ushort)((s.Length + 1) * 2);
+        return u;
+    }
+
+    private static void FreeString(ref LSA_UNICODE_STRING u)
+    {
+        if (u.Buffer != IntPtr.Zero)
+        {
+            Marshal.FreeHGlobal(u.Buffer);
+            u.Buffer = IntPtr.Zero;
+        }
+    }
+
+    // Returns 0 when the secret was stored and read back identical,
+    // a positive Win32 error code on API failure, -1 on mismatch.
+    public static int StoreAndVerify(string key, string value)
+    {
+        LSA_OBJECT_ATTRIBUTES oa = new LSA_OBJECT_ATTRIBUTES();
+        oa.Length = Marshal.SizeOf(oa);
+        LSA_UNICODE_STRING systemName = new LSA_UNICODE_STRING(); // local system
+        IntPtr policy;
+        uint status = LsaOpenPolicy(ref systemName, ref oa,
+            POLICY_CREATE_SECRET | POLICY_GET_PRIVATE_INFORMATION, out policy);
+        if (status != 0) return (int)LsaNtStatusToWinError(status);
+        LSA_UNICODE_STRING keyName = InitString(key);
+        LSA_UNICODE_STRING data = InitString(value);
+        try
+        {
+            status = LsaStorePrivateData(policy, ref keyName, ref data);
+            if (status != 0) return (int)LsaNtStatusToWinError(status);
+            IntPtr retrieved;
+            status = LsaRetrievePrivateData(policy, ref keyName, out retrieved);
+            if (status != 0) return (int)LsaNtStatusToWinError(status);
+            try
+            {
+                LSA_UNICODE_STRING r = (LSA_UNICODE_STRING)Marshal.PtrToStructure(retrieved, typeof(LSA_UNICODE_STRING));
+                string roundTrip = Marshal.PtrToStringUni(r.Buffer, r.Length / 2);
+                if (roundTrip != null) roundTrip = roundTrip.TrimEnd('\0');
+                return (roundTrip == value) ? 0 : -1;
+            }
+            finally
+            {
+                LsaFreeMemory(retrieved);
+            }
+        }
+        finally
+        {
+            FreeString(ref keyName);
+            FreeString(ref data);
+            LsaClose(policy);
+        }
+    }
+}
+
+function Restore-AutoLogonSecret {
+    # Re-store the LSA secret from C:\create-user-account.pw
+    # (section 37). Returns $true when the secret was stored and
+    # verified (the .pw file is then deleted), $false otherwise
+    # (the .pw file is kept for a retry). The password is never
+    # logged.
+    $pwPath = "$env:SystemDrive\create-user-account.pw"
+    if (-not (Test-Path -LiteralPath $pwPath)) {
+        Write-Log "No create-user-account.pw; skipping LSA secret re-store."
+        return $false
+    }
+    $plain = $null
+    try {
+        $raw = (Get-Content -LiteralPath $pwPath -Raw -ErrorAction Stop).Trim()
+        $bytes = [Convert]::FromBase64String($raw)
+        $text = [System.Text.Encoding]::Unicode.GetString($bytes)
+        if ($text.EndsWith("AdministratorPassword")) {
+            $plain = $text.Substring(0, $text.Length - "AdministratorPassword".Length)
+        } elseif ($text.EndsWith("Password")) {
+            $plain = $text.Substring(0, $text.Length - "Password".Length)
+        } else {
+            $plain = $text
+        }
+    } catch {
+        Write-Log ("WARNING: could not decode create-user-account.pw: {0}" -f $_.Exception.Message)
+        return $false
+    }
+    if ([string]::IsNullOrEmpty($plain)) {
+        Write-Log "WARNING: create-user-account.pw decoded to an empty password; keeping the file."
+        return $false
+    }
+    $status = Set-AutoLogonSecret -Password $plain
+    $plain = $null
+    if ($status -ne 0) {
+        Write-Log ("WARNING: LSA secret re-store failed (status {0}); keeping create-user-account.pw for retry." -f $status)
+        return $false
+    }
+    Write-Log "Auto-logon password re-stored as LSA secret (value not logged)."
+    try {
+        Remove-Item -LiteralPath $pwPath -Force -ErrorAction Stop
+        Write-Log "create-user-account.pw deleted after LSA re-store."
+    } catch {
+        Write-Log ("WARNING: could not delete create-user-account.pw: {0}" -f $_.Exception.Message)
+    }
+    return $true
+}
 function Set-AutoLogonRegistry {
+    # Section 37: re-store the secret first; it may be gone even
+    # when the registry values look correct.
+    $null = Restore-AutoLogonSecret
     try {
         $accountName = "user"
         $configPath = "$env:SystemDrive\create-user-account.conf"
@@ -224,7 +417,12 @@ function Set-AutoLogonRegistry {
         try { $currentUser = (Get-ItemProperty -Path $winlogonPath -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $currentUser = $null }
         try { $currentForce = (Get-ItemProperty -Path $winlogonPath -Name "ForceAutoLogon" -ErrorAction Stop).ForceAutoLogon } catch { $currentForce = $null }
         try { $null = (Get-ItemProperty -Path $winlogonPath -Name "AutoLogonCount" -ErrorAction Stop).AutoLogonCount; $hasCount = $true } catch { $hasCount = $false }
-        if (($currentAuto -eq "1") -and ($currentUser -eq $accountName) -and ($currentForce -eq "1") -and (-not $hasCount)) {
+        $currentDomain = $null
+        try { $currentDomain = (Get-ItemProperty -Path $winlogonPath -Name "DefaultDomainName" -ErrorAction Stop).DefaultDomainName } catch { $currentDomain = $null }
+        $passwordLessPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device"
+        $currentPasswordLess = $null
+        try { $currentPasswordLess = (Get-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -ErrorAction Stop).DevicePasswordLessBuildVersion } catch { $currentPasswordLess = $null }
+        if (($currentAuto -eq "1") -and ($currentUser -eq $accountName) -and ($currentForce -eq "1") -and (-not $hasCount) -and ($currentDomain -eq $env:COMPUTERNAME) -and ($currentPasswordLess -eq 0)) {
             Write-Log "Auto-logon registry values already set; nothing to do."
             return
         }
@@ -243,7 +441,15 @@ function Set-AutoLogonRegistry {
             Remove-ItemProperty -Path $winlogonPath -Name "AutoLogonCount" -ErrorAction Stop
             Write-Log "AutoLogonCount registry value removed."
         }
-        Write-Log ("Auto-logon registry values re-asserted (user={0}, ForceAutoLogon=1)." -f $accountName)
+        # Section 37: DefaultDomainName (computer name) and
+        # DevicePasswordLessBuildVersion=0; with the stock 2,
+        # Winlogon ignores AutoAdminLogon and resets it to 0.
+        Set-ItemProperty -Path $winlogonPath -Name "DefaultDomainName" -Value $env:COMPUTERNAME -Type String -ErrorAction Stop
+        if (-not (Test-Path $passwordLessPath)) {
+            New-Item -Path $passwordLessPath -Force -ErrorAction Stop | Out-Null
+        }
+        Set-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -Value 0 -Type DWord -ErrorAction Stop
+        Write-Log ("Auto-logon registry values re-asserted (user={0}, ForceAutoLogon=1, DefaultDomainName=computer name, DevicePasswordLessBuildVersion=0)." -f $accountName)
     } catch {
         Write-Log ("WARNING: could not re-assert auto-logon registry values: {0}" -f $_.Exception.Message)
     }
