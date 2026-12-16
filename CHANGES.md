@@ -538,6 +538,17 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（ps1 純 ASCII＋CRLF、括號平衡、無 PS7-only 語法；trans.sh bash -n 通過，diff 只在 install_windows 下載段）。VM 上沒有真 Windows／Alpine 真機，未真機驗；下次重灌檢查點：第二次跑 prepare，build-data 顯示 DATA reused＋快取清單、download-fod 顯示 cache complete、download-updates 顯示 [SKIP] 或 [cache]、Alpine 階段顯示 ISO cache hit 跳過 aria2、裝完 DATA 上 fod／updates／cache\windows.iso 都還在。
 - 注意：build-data-partition.ps1 與 download-updates.ps1 在 kit 內，kit 需重包（換這兩檔，EXE 不重編，GUI 未改）；trans.sh／first-boot-setup.ps1 安裝時從 fork 抓。第一次／換機／無快取行為與現在相同，裝完留約 10GB 快取在 DATA。
 
+### 39. prepare 自動下載 Microsoft-Activation-Script-chts，安裝完放在 D: 備用（2026-12-16 草稿，新增 `tools/download-mas.ps1`、`tools/prepare-and-reinstall.bat`、`tools/first-boot-setup.ps1`；文件 `docs/prepare-and-reinstall.md`）
+
+- 為什麼：阿達 2026-12-16 要求安裝前把 https://github.com/pkjoe88/Microsoft-Activation-Script-chts（繁中 MAS）下載到 D: 備用，拍板「加進 prepare 腳本，每次自動下載到 D:」，並補充「重點就是安裝完後要有這個檔案存在就對了」。但 prepare 時的 D: 活不過重灌：trans.sh 刪 DATA 以外所有分區（§23），直接下到 D: 會被刪掉。所以走 §38 快取路線：prepare 下載 zip 進 DATA 快取，first-boot 安裝完成後解壓到 D:，結果一樣是安裝完 D:\Microsoft-Activation-Script-chts\ 就在。
+- 改了什麼：
+  (a) 新增 `tools/download-mas.ps1`：從 codeload 下載 master 分支 zip（2026-12-16 實查 default branch 是 master，main 回 404；zip 約 0.5MB、解壓約 2MB，無 git 依賴，強制 TLS 1.2）到 DATA\cache\Microsoft-Activation-Script-chts.zip。先下 .tmp、驗證 zip 能開且含 MAS\All-In-One-Version-KL\MAS_AIO.cmd 才換檔，下載失敗不毀舊快取。每次 prepare 抓最新版。best-effort：任何失敗印 WARNING、exit 0，不擋重灌（備用工具不是必要步驟）；有舊快取 first-boot 照樣放舊的。
+  (b) `tools/prepare-and-reinstall.bat`：FoD 之後、ISO 連結之前加步驟 4b 呼叫 download-mas.ps1，失敗不停；必要檔案檢查加 download-mas.ps1。GUI 只呼叫 .bat、參數介面沒變，GUI 與 EXE 不用改。
+  (c) `tools/first-boot-setup.ps1`：DONE 階段清理前新增 Install-MasSpareCopy，把 DATA\cache\ 的 zip 解壓到 D:\Microsoft-Activation-Script-chts\（去掉 archive 的頂層 -master 資料夾，內容直接放）。先解到 D:\.mas-staging 驗證 MAS_AIO.cmd 存在，才刪舊副本換新（preserve 模式留下的舊版會被最新版取代，壞 zip 不毀好副本）。D: 不存在、D: 是 DATA 或系統碟、空間不足 50MB、解壓失敗都只 log 不擋 DONE；zip 留在 DATA 快取，§36/§38 清理明寫保留，下次重灌還能再放。
+  (d) 安裝後磁碟代號：C: 系統、D: 通常是 installer 分割區（NTFS、標籤 inst_*，在 OS 之後 DATA 之前；2026-12-15 真機 DATA 是 E:，與此佈局吻合）、E: DATA。first-boot 只認字面 D: 並排除 DATA／系統碟兩種異常，不猜其他代號；D: 不存在就跳過並 log，zip 還在 DATA 可手動解。
+- 驗證：格式檢查（download-mas／first-boot-setup 純 ASCII＋CRLF、.bat UTF-8 BOM＋CRLF 且新增行純 ASCII、括號平衡、無 PS7-only 語法）；下載 URL 在 VM 實測可達（codeload master 回 200、543,931 bytes、zip 內含 MAS_AIO.cmd，main 回 404）。VM 無 pwsh、未真機驗；下次重灌檢查點：prepare log 有 [4b/5] 與 MAS spare copy cached、first-boot log 有 [MAS] Spare copy placed、裝完 D:\Microsoft-Activation-Script-chts\MAS\All-In-One-Version-KL\MAS_AIO.cmd 存在、DATA\cache\Microsoft-Activation-Script-chts.zip 還在。
+- 注意：download-mas.ps1 與 prepare-and-reinstall.bat、docs 在 kit 內，kit 需重包（加一檔、換兩檔，12→13 檔，EXE 不重編）；first-boot-setup.ps1 安裝時從 fork 抓。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

@@ -65,6 +65,7 @@ WEB 網址記下來、再手動重開機（`shutdown /r /t 0`），stage-1 不�
 | 2. 備份驅動 | `tools/backup-nic-driver.ps1`：把使用中的網卡驅動匯出成 `intel-nic-driver.zip`，存進 DATA 槽 | 停下來，不繼續 |
 | 3. 下載 .msu | `tools/download-updates.ps1`：把 KB5132061 下載並驗 SHA，放進 DATA 槽的 `updates\`。已有正確 SHA 的檔案就跳過不重抓 | 停下來，不繼續 |
 | 4. 下載 FoD CAB | `tools/download-fod.ps1`：把 zh-TW 語言包與語言功能 CAB 快取進 DATA 槽的 `fod\`，first-boot 離線安裝。快取齊全就跳過；第一次要下載微軟官方語言和可選功能 ISO（約 6.25GB，驗 SHA 後只抽需要的 CAB、刪 ISO） | 停下來，不繼續 |
+| 4b. 快取 MAS 備用副本 | `tools/download-mas.ps1`：把 Microsoft-Activation-Script-chts（繁中 MAS）repo zip 下載進 DATA 槽的 `cache\`。安裝完成後 first-boot 在 DONE 階段解壓到 `D:\Microsoft-Activation-Script-chts\`。不能在 prepare 時直接下到 D:，因為重灌時 trans.sh 會刪掉 DATA 以外所有分區，prepare 時的 D: 活不過重灌，只有 DATA 裡的檔案活得下來 | 不停下來：失敗只印 WARNING 繼續（備用工具不是必要步驟）；有舊快取就用舊的，沒有就安裝後 D: 上沒有這份副本 |
 | 5. 現生 ISO 連結 | `tools/get-iso-link.ps1`：呼叫 ntriver API 拿一個新的 tempdelivery 直連 | 停下來，不繼續 |
 | 6. 跑 reinstall.bat | `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 IoT Enterprise LTSC 2024" --os-size-gb <GB>` | reinstall.bat 自己的報錯流程 |
 

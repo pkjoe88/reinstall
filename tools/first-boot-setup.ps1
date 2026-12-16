@@ -26,6 +26,10 @@
 #   DRIVER  Run backup-nic-driver.ps1: export the NIC driver in use
 #           and save it to the REINSTALL-DATA partition.
 #   DONE    Remove the scheduled task; copy the log to DATA if present.
+#           Section 39: extract the cached
+#           Microsoft-Activation-Script-chts zip from DATA\cache\
+#           to D:\Microsoft-Activation-Script-chts\ (best-effort,
+#           logged, never blocks DONE).
 #           Section 36 cleanup phase A: archive the logs to
 #           C:\Windows\Logs\first-boot\, delete the big setup
 #           residue (Windows.old, $Windows.~BT, Intel) and clear the
@@ -567,7 +571,7 @@ function Remove-DataResidue {
         Write-Log "[CLEANUP] No REINSTALL-DATA partition; DATA cleanup skipped."
         return
     }
-    Write-Log ("[CLEANUP] Keeping download caches on {0}: for the next reinstall (section 38): {1}, {2}, cache\windows.iso." -f $drive, $FodDirName, $UpdatesDirName)
+    Write-Log ("[CLEANUP] Keeping download caches on {0}: for the next reinstall (section 38): {1}, {2}, cache\windows.iso, cache\Microsoft-Activation-Script-chts.zip." -f $drive, $FodDirName, $UpdatesDirName)
     $targets = @(
         ("{0}:\intel-nic-driver.zip" -f $drive)
     )
@@ -691,6 +695,76 @@ try {
     }
 }
 
+# --- section 39: MAS spare copy on D: ---
+# prepare cached the Microsoft-Activation-Script-chts repo zip in
+# DATA\cache\ (download-mas.ps1) because the prepare-time D:
+# partition is deleted by trans.sh during the reinstall; only DATA
+# survives. Here, in the DONE stage, extract it to
+# D:\Microsoft-Activation-Script-chts\ so the tool is simply there
+# when the install finishes. Best-effort throughout: no cache, no
+# usable D:, or a failed extract is logged and never blocks DONE.
+# The cached zip stays in DATA (section 36/38 cleanup keeps it), so
+# the next reinstall can place it again even if prepare could not
+# download a fresh copy.
+
+function Install-MasSpareCopy {
+    $drive = Get-DataDrive
+    if ($null -eq $drive) {
+        Write-Log "[MAS] No REINSTALL-DATA partition; spare copy skipped."
+        return
+    }
+    $zipPath = ("{0}:\cache\Microsoft-Activation-Script-chts.zip" -f $drive)
+    if (-not (Test-Path $zipPath)) {
+        Write-Log ("[MAS] No cached zip at {0}; spare copy skipped." -f $zipPath)
+        return
+    }
+    # D: after the reinstall is normally the installer partition
+    # (NTFS, label inst_*, after OS and before DATA; DATA was E: on
+    # the 2026-12-15 live run). Never write to the system drive or
+    # to DATA itself if the letters came out differently.
+    $target = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+    if ($null -eq $target) {
+        Write-Log "[MAS] WARNING: no D: volume; spare copy stays in the DATA cache for manual extraction."
+        return
+    }
+    if ($target.FileSystemLabel -eq $DataLabel) {
+        Write-Log "[MAS] WARNING: D: is the REINSTALL-DATA partition; not placing the spare copy there."
+        return
+    }
+    if (("D:") -eq $env:SystemDrive) {
+        Write-Log "[MAS] WARNING: D: is the system drive; spare copy skipped."
+        return
+    }
+    if ($target.SizeRemaining -lt 50MB) {
+        Write-Log ("[MAS] WARNING: D: has only {0} bytes free; spare copy skipped." -f $target.SizeRemaining)
+        return
+    }
+    $destDir = "D:\Microsoft-Activation-Script-chts"
+    $stageDir = "D:\.mas-staging"
+    try {
+        if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction Stop }
+        New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+        Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force -ErrorAction Stop
+        # The archive has one top-level folder
+        # (Microsoft-Activation-Script-chts-master); its contents
+        # become D:\Microsoft-Activation-Script-chts\ directly.
+        $inner = Get-ChildItem $stageDir -Directory | Select-Object -First 1
+        if ($null -eq $inner) { throw "extracted zip has no top-level folder" }
+        $marker = Join-Path $inner.FullName "MAS\All-In-One-Version-KL\MAS_AIO.cmd"
+        if (-not (Test-Path $marker)) { throw "extracted zip is missing MAS_AIO.cmd" }
+        # Replace any previous copy (preserve mode can leave an old
+        # one) only after the new extract verified, so a bad zip
+        # never destroys a working copy.
+        if (Test-Path $destDir) { Remove-Item $destDir -Recurse -Force -ErrorAction Stop }
+        Move-Item $inner.FullName $destDir -ErrorAction Stop
+        Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Log ("[MAS] Spare copy placed at {0} (MAS_AIO.cmd verified)." -f $destDir)
+    } catch {
+        Write-Log ("[MAS] WARNING: placing the spare copy failed: {0}" -f $_.Exception.Message)
+        try { if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+    }
+}
+
 function Invoke-DoneStage {
     Write-Log "[DONE] First-boot automation finished."
     try {
@@ -712,6 +786,7 @@ function Invoke-DoneStage {
             Write-Log ("WARNING: could not copy the log to DATA: {0}" -f $_.Exception.Message)
         }
     }
+    try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."

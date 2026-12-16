@@ -10,6 +10,10 @@ REM   partition during the reinstall
 REM   Step 2. Back up the NIC drivers into DATA
 REM   Step 3. Download KB5132061 into DATA\updates
 REM   Step 4. Download the FoD language/feature CABs into DATA\fod
+REM   Step 4b. Download Microsoft-Activation-Script-chts into the DATA
+REM   cache (best-effort; first-boot extracts it to
+REM   D:\Microsoft-Activation-Script-chts\ after the reinstall,
+REM   because the prepare-time D: partition is deleted by trans.sh)
 REM   Step 5. Generate a fresh ISO download link
 REM   Step 6. Run reinstall.bat
 REM If any step fails, the script stops and does NOT start the reinstall.
@@ -74,6 +78,7 @@ if not exist "%TOOLS_DIR%backup-preserved-d.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%backup-nic-driver.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-updates.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-fod.ps1" goto :missing_files
+if not exist "%TOOLS_DIR%download-mas.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%get-iso-link.ps1" goto :missing_files
 if not exist "%REINSTALL_BAT%" goto :missing_files
 call :log "All required files are present."
@@ -200,6 +205,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-fod.ps1
 if errorlevel 1 goto :fail_fod
 call :log "[4/5] FoD CABs are ready."
 
+REM --- Step 4b: cache the MAS spare copy in DATA (best-effort) ---
+REM Section 39: the user wants D:\Microsoft-Activation-Script-chts\
+REM present after the install. Downloading to D: now is pointless:
+REM trans.sh deletes every non-DATA partition during the reinstall.
+REM So the zip goes into the DATA cache and first-boot extracts it
+REM to D: in the DONE stage. A failure here never stops the flow:
+REM download-mas.ps1 logs a WARNING and exits 0.
+call :log "[4b/5] Caching Microsoft-Activation-Script-chts in DATA (best-effort)..."
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-mas.ps1"
+call :log "[4b/5] MAS spare copy step done. See the lines above for cached or WARNING."
+
 REM --- Step 5: generate a fresh ISO link ---
 call :log "[5/5] Generating a fresh ISO download link..."
 if exist "%ISO_URL_FILE%" del /q "%ISO_URL_FILE%" >nul 2>&1
@@ -234,7 +250,7 @@ exit /b 1
 
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
-call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, download-fod.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, download-fod.ps1, download-mas.ps1, get-iso-link.ps1, and ..\reinstall.bat."
 exit /b 1
 
 :fail_data
