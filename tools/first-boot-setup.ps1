@@ -556,8 +556,7 @@ function Remove-ResidueTree {
 function Remove-DataResidue {
     # Section 36 (DATA part), narrowed by section 38: once DONE,
     # delete only the install residue on the REINSTALL-DATA
-    # partition: intel-nic-driver.zip (driver backup, already
-    # installed) and the first-boot-automation log copy (the archive
+    # partition: the first-boot-automation log copy (the archive
     # in $CleanupDir is the keeper). The download caches (fod CABs,
     # updates .msu files, cache\windows.iso) are KEPT for the next
     # reinstall, which hash-verifies them before reuse and falls
@@ -572,9 +571,10 @@ function Remove-DataResidue {
         return
     }
     Write-Log ("[CLEANUP] Keeping download caches on {0}: for the next reinstall (section 38): {1}, {2}, cache\windows.iso, cache\Microsoft-Activation-Script-chts.zip." -f $drive, $FodDirName, $UpdatesDirName)
-    $targets = @(
-        ("{0}:\intel-nic-driver.zip" -f $drive)
-    )
+    # Section 41: intel-nic-driver.zip is KEPT. trans.sh reads it
+    # first on the next reinstall; deleting it forced the Intel
+    # download path, whose hardcoded link had rotted (2026-12-16).
+    $targets = @()
     # The DATA log copy only goes once the archive copy really
     # exists, so a failed archive never loses the only log.
     if (Test-Path (Join-Path $CleanupDir "first-boot.log")) {

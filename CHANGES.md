@@ -555,6 +555,12 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 為什麼：2026-12-16 真機重灌，舊連結瀏覽器下載逾時、GitHub 備援 release 不存在，安裝停在 No .inf file。阿達從 Intel 官網抓到正確連結；實測舊連結 302 後 403，新連結 200、40,693,420 bytes。
 - 驗證：curl HEAD 實測新連結；真機重跑 /trans.sh 待驗。
 
+## §41 網卡驅動備份三層備援修復（2026-12-16）
+
+- 根因：2026-12-16 真機重灌停在 No .inf file。三層全失效：①DATA 有 intel-nic-driver.zip（300,139 bytes），但 §38 已把 DATA 掛在 /data-cache，copy_data_part_nic_driver 再掛同一裝置到 /data 失敗回傳 1，備份沒被用上；②Intel 備援直鏈編號過期（§40 已修）；③GitHub nic-driver-latest release 從未建立。
+- 修法：trans.sh 先查 /data-cache/intel-nic-driver.zip 再走掛載；first-boot 清理保留 intel-nic-driver.zip 不刪（§36 原本會刪）。
+- 驗證：bash -n；真機重跑待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

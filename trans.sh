@@ -7716,6 +7716,14 @@ install_windows() {
     copy_data_part_nic_driver() {
         local path=$1
         local data_dev rc
+        # Section 41: section 38 already mounts DATA rw at /data-cache;
+        # mounting the same device again at /data fails, so check the
+        # existing mount first (2026-12-16: backup zip was present but
+        # this function returned 1 and install fell through to Intel).
+        if [ -f /data-cache/intel-nic-driver.zip ]; then
+            cp /data-cache/intel-nic-driver.zip "$path"
+            return $?
+        fi
         data_dev=$(find_data_part_dev)
         [ -n "$data_dev" ] || return 1
         mkdir -p /data
