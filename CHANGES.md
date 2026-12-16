@@ -599,6 +599,11 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 內建 Administrator 停用且無密碼，RDP 登不進去。first-boot-logon 重存 secret 時一併啟用 Administrator、密碼同 user；user 留主控台自動登入，Administrator 當 RDP 帳號。
 - 驗證：真機再跑一輪待驗。
 
+## §48 prepare 填 LINE 設定（2026-12-16）
+
+- prepare 新增步驟 4c setup-line-notify.ps1：詢問 LINE token 與 user ID，寫入 DATA\line-notify.json；空白跳過、已有檔案先問是否覆寫、不擋重灌。kit 需重建（新工具＋bat）。
+- 驗證：真機再跑一輪待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

@@ -79,6 +79,7 @@ if not exist "%TOOLS_DIR%backup-nic-driver.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-updates.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-fod.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-mas.ps1" goto :missing_files
+if not exist "%TOOLS_DIR%setup-line-notify.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%get-iso-link.ps1" goto :missing_files
 if not exist "%REINSTALL_BAT%" goto :missing_files
 call :log "All required files are present."
@@ -215,6 +216,9 @@ REM download-mas.ps1 logs a WARNING and exits 0.
 call :log "[4b/5] Caching Microsoft-Activation-Script-chts in DATA (best-effort)..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-mas.ps1"
 call :log "[4b/5] MAS spare copy step done. See the lines above for cached or WARNING."
+call :log "[4c/5] LINE completion notification setup (optional, blank to skip)..."
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%setup-line-notify.ps1"
+call :log "[4c/5] LINE setup step done."
 
 REM --- Step 5: generate a fresh ISO link ---
 call :log "[5/5] Generating a fresh ISO download link..."
@@ -250,7 +254,7 @@ exit /b 1
 
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
-call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, download-fod.ps1, download-mas.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, download-fod.ps1, download-mas.ps1, setup-line-notify.ps1, get-iso-link.ps1, and ..\reinstall.bat."
 exit /b 1
 
 :fail_data
