@@ -7071,7 +7071,7 @@ get_intel_download_url() {
     case "$id" in
     # Win11 727998：31.3（2026-10-16），HEAD 302 确认文件存在
     # Win10 18293：31.3，文件名、大小（38.8 MB）与 Win11 相同，推断为同一文件
-    727998 | 18293) echo https://downloadmirror.intel.com/923981/Wired_driver_31.3_x64.zip ;;
+    727998 | 18293) echo https://downloadmirror.intel.com/931390/Wired_driver_31.3_x64.zip ;;
     *) return 1 ;;
     esac
 }

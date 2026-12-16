@@ -549,6 +549,12 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（download-mas／first-boot-setup 純 ASCII＋CRLF、.bat UTF-8 BOM＋CRLF 且新增行純 ASCII、括號平衡、無 PS7-only 語法）；下載 URL 在 VM 實測可達（codeload master 回 200、543,931 bytes、zip 內含 MAS_AIO.cmd，main 回 404）。VM 無 pwsh、未真機驗；下次重灌檢查點：prepare log 有 [4b/5] 與 MAS spare copy cached、first-boot log 有 [MAS] Spare copy placed、裝完 D:\Microsoft-Activation-Script-chts\MAS\All-In-One-Version-KL\MAS_AIO.cmd 存在、DATA\cache\Microsoft-Activation-Script-chts.zip 還在。
 - 注意：download-mas.ps1 與 prepare-and-reinstall.bat、docs 在 kit 內，kit 需重包（加一檔、換兩檔，12→13 檔，EXE 不重編）；first-boot-setup.ps1 安裝時從 fork 抓。
 
+## §40 Intel 網卡驅動直鏈修正（2026-12-16）
+
+- 什麼：`trans.sh` Intel 驅動備援直鏈由 `downloadmirror.intel.com/923981/` 改為 `931390/`（Wired_driver_31.3_x64.zip）。
+- 為什麼：2026-12-16 真機重灌，舊連結瀏覽器下載逾時、GitHub 備援 release 不存在，安裝停在 No .inf file。阿達從 Intel 官網抓到正確連結；實測舊連結 302 後 403，新連結 200、40,693,420 bytes。
+- 驗證：curl HEAD 實測新連結；真機重跑 /trans.sh 待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
