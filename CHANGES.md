@@ -575,6 +575,12 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 設定內頁英文：本節未改，待本輪驗證時再對照。
 - 驗證：真機再跑一輪待驗。
 
+## §44 §43 自動登入改法更正（2026-12-16 草稿，未推）
+
+- §43 把 AutoAdminLogon/ForceAutoLogon 改成 DWORD、LSA MaximumLength 改與 Length 相同，查證後方向錯誤：Microsoft 文件明寫 AutoAdminLogon 是 REG_SZ "1"（netplwiz 寫的也是 REG_SZ）；公開的 LSA autologon 實作 MaximumLength 含 null terminator（(len+1)*2），原寫法才是慣例。
+- 本節還原這兩處為 REG_SZ "1" 與 MaximumLength=(len+1)*2；§43 的 MAS 無 D: 指派、SMB1 逾時 900s、清除明文 DefaultPassword 保留。
+- 重開機自動登入被清的根因仍未證實。本輪真正的新變因是 §42 修好後 first-boot-logon 在首次登入自動執行（2026-12-16 是 DONE 後手動跑），連同設定內頁中文一起驗；若仍被清，再對照 netplwiz 寫入值逐項比對，不要再猜型別。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
