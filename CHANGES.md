@@ -594,6 +594,11 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 同輪驗證：設定全中文、SMB1 Enabled。
 - 驗證：真機再跑一輪待驗。
 
+## §47 啟用 Administrator 供 RDP（2026-12-16）
+
+- 內建 Administrator 停用且無密碼，RDP 登不進去。first-boot-logon 重存 secret 時一併啟用 Administrator、密碼同 user；user 留主控台自動登入，Administrator 當 RDP 帳號。
+- 驗證：真機再跑一輪待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

@@ -387,6 +387,18 @@ function Restore-AutoLogonSecret {
         return $false
     }
     $status = Set-AutoLogonSecret -Password $plain
+    # Section 47: built-in Administrator is disabled with no
+    # password, so RDP as Administrator cannot log on (2026-12-16).
+    # Enable it with the same password; user stays on the console
+    # auto-logon, Administrator is the RDP account.
+    try {
+        $secure = ConvertTo-SecureString $plain -AsPlainText -Force
+        Set-LocalUser -Name Administrator -Password $secure -ErrorAction Stop
+        Enable-LocalUser -Name Administrator -ErrorAction Stop
+        Write-Log "Administrator enabled with the auto-logon password for RDP."
+    } catch {
+        Write-Log ("WARNING: could not enable Administrator: {0}" -f $_.Exception.Message)
+    }
     $plain = $null
     if ($status -ne 0) {
         Write-Log ("WARNING: LSA secret re-store failed (status {0}); keeping create-user-account.pw for retry." -f $status)
