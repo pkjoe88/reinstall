@@ -290,7 +290,7 @@ public static class ReinstallLsaSecret
         LSA_UNICODE_STRING u = new LSA_UNICODE_STRING();
         u.Buffer = Marshal.StringToHGlobalUni(s);
         u.Length = (ushort)(s.Length * 2);
-        u.MaximumLength = (ushort)((s.Length + 1) * 2);
+        u.MaximumLength = (ushort)(s.Length * 2);
         return u;
     }
 
@@ -429,12 +429,12 @@ function Set-AutoLogonRegistry {
         $passwordLessPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device"
         $currentPasswordLess = $null
         try { $currentPasswordLess = (Get-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -ErrorAction Stop).DevicePasswordLessBuildVersion } catch { $currentPasswordLess = $null }
-        if (($currentAuto -eq "1") -and ($currentUser -eq $accountName) -and ($currentForce -eq "1") -and (-not $hasCount) -and ($currentDomain -eq $env:COMPUTERNAME) -and ($currentPasswordLess -eq 0)) {
+        if (($currentAuto -eq 1) -and ($currentUser -eq $accountName) -and ($currentForce -eq 1) -and (-not $hasCount) -and ($currentDomain -eq $env:COMPUTERNAME) -and ($currentPasswordLess -eq 0)) {
             Write-Log "Auto-logon registry values already set; nothing to do."
             return
         }
         Set-ItemProperty -Path $winlogonPath -Name "DefaultUserName" -Value $accountName -Type String -ErrorAction Stop
-        Set-ItemProperty -Path $winlogonPath -Name "AutoAdminLogon" -Value "1" -Type String -ErrorAction Stop
+        Set-ItemProperty -Path $winlogonPath -Name "AutoAdminLogon" -Value 1 -Type DWord -ErrorAction Stop
         # Section 34: without ForceAutoLogon, Windows clears
         # AutoAdminLogon/DefaultUserName on manual sign-out (seen
         # live 2026-12-14: sign out for the language switch, reboot,
@@ -443,7 +443,7 @@ function Set-AutoLogonRegistry {
         # and reboots; signing out logs straight back in. Remove
         # AutoLogonCount so a leftover count cannot disable
         # auto-logon after N logons.
-        Set-ItemProperty -Path $winlogonPath -Name "ForceAutoLogon" -Value "1" -Type String -ErrorAction Stop
+        Set-ItemProperty -Path $winlogonPath -Name "ForceAutoLogon" -Value 1 -Type DWord -ErrorAction Stop
         if ($hasCount) {
             Remove-ItemProperty -Path $winlogonPath -Name "AutoLogonCount" -ErrorAction Stop
             Write-Log "AutoLogonCount registry value removed."
@@ -456,6 +456,7 @@ function Set-AutoLogonRegistry {
             New-Item -Path $passwordLessPath -Force -ErrorAction Stop | Out-Null
         }
         Set-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -Value 0 -Type DWord -ErrorAction Stop
+        try { Remove-ItemProperty -Path $winlogonPath -Name "DefaultPassword" -ErrorAction Stop } catch { }
         Write-Log ("Auto-logon registry values re-asserted (user={0}, ForceAutoLogon=1, DefaultDomainName=computer name, DevicePasswordLessBuildVersion=0)." -f $accountName)
     } catch {
         Write-Log ("WARNING: could not re-assert auto-logon registry values: {0}" -f $_.Exception.Message)

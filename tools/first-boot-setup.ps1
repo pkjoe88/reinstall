@@ -345,7 +345,7 @@ function Invoke-FodStage {
                 }
                 $code = $LASTEXITCODE
                 [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
-            } -ArgumentList @($feat, $useRepo) -TimeoutSec 300 -Name ("Enable-Feature {0} attempt {1}" -f $feat, $i)
+            } -ArgumentList @($feat, $useRepo) -TimeoutSec 900 -Name ("Enable-Feature {0} attempt {1}" -f $feat, $i)
             if ($null -ne $r.ExitCode -and $r.ExitCode -in $RebootExitCodes) { $needsReboot = $true }
             if ($r.Success) { $ok = $true; break }
             Write-Log ("[FOD] {0} attempt {1} failed (exit {2})." -f $feat, $i, $r.ExitCode)
@@ -724,12 +724,20 @@ function Install-MasSpareCopy {
     # to DATA itself if the letters came out differently.
     $target = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
     if ($null -eq $target) {
-        Write-Log "[MAS] WARNING: no D: volume; spare copy stays in the DATA cache for manual extraction."
-        return
-    }
-    if ($target.FileSystemLabel -eq $DataLabel) {
-        Write-Log "[MAS] WARNING: D: is the REINSTALL-DATA partition; not placing the spare copy there."
-        return
+        # Section 43: after the reinstall the installer partition
+        # often has no letter, so D: does not exist (2026-12-16
+        # live run). Assign D: to the DATA volume itself and place
+        # the spare copy there; caches are found by label, so the
+        # letter change is harmless.
+        try {
+            $part = Get-Partition -DriveLetter $drive -ErrorAction Stop
+            Set-Partition -InputObject $part -NewDriveLetter D -ErrorAction Stop
+            Write-Log "[MAS] No D: volume; assigned D: to the REINSTALL-DATA partition."
+            $target = Get-Volume -DriveLetter D -ErrorAction Stop
+        } catch {
+            Write-Log ("[MAS] WARNING: could not assign D: ({0}); spare copy stays in the DATA cache." -f $_.Exception.Message)
+            return
+        }
     }
     if (("D:") -eq $env:SystemDrive) {
         Write-Log "[MAS] WARNING: D: is the system drive; spare copy skipped."

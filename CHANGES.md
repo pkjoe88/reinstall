@@ -567,6 +567,14 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 修法：補上 here-string 結尾、StoreAndVerify 呼叫與 catch。
 - 驗證：真機下載新版先做 Parser 檢查再執行，待驗。
 
+## §43 自動登入/MAS/SMB1 修復（2026-12-16）
+
+- 自動登入：AutoAdminLogon/ForceAutoLogon 改 DWORD 1（原 REG_SZ "1"：登出自動登回通、重開機值被清，netplwiz 手動設則通）；LSA secret MaximumLength 改與 Length 相同（netplwiz/Sysinternals 格式）；清除明文 DefaultPassword 值。
+- MAS：無 D: 時把 D: 指派給 DATA 磁碟區再解壓（2026-12-16 log「no D: volume」）。
+- SMB1：Enable-Feature 逾時 300s 改 900s（2026-12-16 兩次 300s 逾時）。
+- 設定內頁英文：本節未改，待本輪驗證時再對照。
+- 驗證：真機再跑一輪待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
