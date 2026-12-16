@@ -587,6 +587,13 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 憑證只放 DATA 的 line-notify.json（{"token":"...","userId":"U..."}，使用者自己建），不進 repo/kit；沒設定檔就跳過，失敗只 log 不擋 DONE。
 - 驗證：真機待驗（需先在 DATA 建 line-notify.json）。
 
+## §46 開機排程重存 secret＋MAS 路徑修復（2026-12-16）
+
+- 自動登入：2026-12-16 真機值全對、登出自動登回通、重開失敗 0xC000006A（密碼不對），LSA secret 活不過重開。改法：first-boot-logon 保留 autologon.pw（ACL 只給 SYSTEM/Administrators）到 C:\Windows\Logs\first-boot\，註冊 FirstBootAutoLogon 開機排程（SYSTEM）每次開機重存 secret＋補登入值。
+- MAS：指派 D: 後 zip 路徑改用 D:\cache\...（原用舊 E: 路徑失敗）。
+- 同輪驗證：設定全中文、SMB1 Enabled。
+- 驗證：真機再跑一輪待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從

@@ -36,6 +36,8 @@
 # This script is UTF-8 with BOM and CRLF endings (the completion
 # dialog text is Traditional Chinese).
 
+param([switch]$AutoLogonOnly)
+
 $LogFile = Join-Path $env:TEMP "first-boot-logon.log"
 $CountFile = Join-Path $env:TEMP "first-boot-logon.count"
 $MaxAttempts = 5
@@ -358,6 +360,8 @@ function Restore-AutoLogonSecret {
     # (the .pw file is kept for a retry). The password is never
     # logged.
     $pwPath = "$env:SystemDrive\create-user-account.pw"
+    $keepPath = "$env:SystemDrive\Windows\Logs\first-boot\autologon.pw"
+    if (-not (Test-Path -LiteralPath $pwPath)) { $pwPath = $keepPath }
     if (-not (Test-Path -LiteralPath $pwPath)) {
         Write-Log "No create-user-account.pw; skipping LSA secret re-store."
         return $false
@@ -389,11 +393,19 @@ function Restore-AutoLogonSecret {
         return $false
     }
     Write-Log "Auto-logon password re-stored as LSA secret (value not logged)."
+    # Section 46: keep a copy for the startup re-store task; the
+    # LSA secret alone does not survive reboot (2026-12-16: sign-out
+    # auto-logon worked, reboot failed 0xC000006A). Restrict ACL to
+    # SYSTEM/Administrators.
     try {
-        Remove-Item -LiteralPath $pwPath -Force -ErrorAction Stop
-        Write-Log "create-user-account.pw deleted after LSA re-store."
+        $keepDir = Split-Path $keepPath -Parent
+        if (-not (Test-Path $keepDir)) { New-Item -ItemType Directory -Force -Path $keepDir | Out-Null }
+        Copy-Item -LiteralPath $pwPath -Destination $keepPath -Force -ErrorAction Stop
+        & icacls.exe $keepPath /inheritance:r /grant:r "SYSTEM:(F)" "Administrators:(F)" | Out-Null
+        if ($pwPath -ne $keepPath) { Remove-Item -LiteralPath $pwPath -Force -ErrorAction Stop }
+        Write-Log "autologon.pw kept for startup re-store task."
     } catch {
-        Write-Log ("WARNING: could not delete create-user-account.pw: {0}" -f $_.Exception.Message)
+        Write-Log ("WARNING: could not keep autologon.pw: {0}" -f $_.Exception.Message)
     }
     return $true
 }
@@ -457,6 +469,17 @@ function Set-AutoLogonRegistry {
         }
         Set-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -Value 0 -Type DWord -ErrorAction Stop
         try { Remove-ItemProperty -Path $winlogonPath -Name "DefaultPassword" -ErrorAction Stop } catch { }
+        # Section 46: startup task re-stores the LSA secret every
+        # boot (SYSTEM, before logon completes).
+        try {
+            $taskScript = "$env:SystemDrive\Windows\Logs\first-boot\first-boot-logon.ps1"
+            Copy-Item -LiteralPath $PSCommandPath -Destination $taskScript -Force -ErrorAction Stop
+            $tr = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -AutoLogonOnly"
+            & schtasks.exe /create /tn FirstBootAutoLogon /tr $tr /sc onstart /ru SYSTEM /rl highest /f | Out-Null
+            Write-Log "FirstBootAutoLogon startup task registered."
+        } catch {
+            Write-Log ("WARNING: could not register startup task: {0}" -f $_.Exception.Message)
+        }
         Write-Log ("Auto-logon registry values re-asserted (user={0}, ForceAutoLogon=1, DefaultDomainName=computer name, DevicePasswordLessBuildVersion=0)." -f $accountName)
     } catch {
         Write-Log ("WARNING: could not re-assert auto-logon registry values: {0}" -f $_.Exception.Message)
@@ -661,6 +684,10 @@ try {
 
 try {
     Write-Log "first-boot-logon.ps1 started."
+    if ($AutoLogonOnly) {
+        Set-AutoLogonRegistry
+        exit 0
+    }
     $count = 0
     if (Test-Path $CountFile) {
         $raw = Get-Content $CountFile -TotalCount 1 -ErrorAction SilentlyContinue
