@@ -707,6 +707,36 @@ try {
 # the next reinstall can place it again even if prepare could not
 # download a fresh copy.
 
+# --- section 45: LINE completion notification ---
+# Unattended reinstalls have no screen to watch, so at DONE push a
+# LINE message. Credentials live only in DATA\line-notify.json
+# ({"token":"...","userId":"U..."}), created by the user on the
+# DATA partition; never in the repo or kit. No config = skip.
+# Best-effort: any failure is logged and never blocks DONE.
+function Send-LineDoneNotify {
+    $drive = Get-DataDrive
+    if ($null -eq $drive) { return }
+    $cfgPath = ("{0}:\line-notify.json" -f $drive)
+    if (-not (Test-Path $cfgPath)) {
+        Write-Log "[LINE] No line-notify.json on DATA; completion notification skipped."
+        return
+    }
+    try {
+        $cfg = Get-Content $cfgPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        if ([string]::IsNullOrEmpty($cfg.token) -or [string]::IsNullOrEmpty($cfg.userId)) {
+            Write-Log "[LINE] line-notify.json missing token/userId; skipped."
+            return
+        }
+        $text = ("重灌完成：{0} first-boot DONE（{1}）" -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"))
+        $body = @{ to = $cfg.userId; messages = @(@{ type = "text"; text = $text }) } | ConvertTo-Json -Depth 4
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $null = Invoke-RestMethod -Uri "https://api.line.me/v2/bot/message/push" -Method Post -Headers @{ Authorization = ("Bearer {0}" -f $cfg.token) } -ContentType "application/json" -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 -ErrorAction Stop
+        Write-Log "[LINE] Completion notification sent."
+    } catch {
+        Write-Log ("[LINE] WARNING: completion notification failed: {0}" -f $_.Exception.Message)
+    }
+}
+
 function Install-MasSpareCopy {
     $drive = Get-DataDrive
     if ($null -eq $drive) {
@@ -795,6 +825,7 @@ function Invoke-DoneStage {
         }
     }
     try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
+    try { Send-LineDoneNotify } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."

@@ -581,6 +581,12 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 本節還原這兩處為 REG_SZ "1" 與 MaximumLength=(len+1)*2；§43 的 MAS 無 D: 指派、SMB1 逾時 900s、清除明文 DefaultPassword 保留。
 - 重開機自動登入被清的根因仍未證實。本輪真正的新變因是 §42 修好後 first-boot-logon 在首次登入自動執行（2026-12-16 是 DONE 後手動跑），連同設定內頁中文一起驗；若仍被清，再對照 netplwiz 寫入值逐項比對，不要再猜型別。
 
+## §45 LINE 完成通知（2026-12-16）
+
+- 無人值守重灌沒螢幕可看，first-boot DONE 時推 LINE 通知（電腦名稱＋時間）。
+- 憑證只放 DATA 的 line-notify.json（{"token":"...","userId":"U..."}，使用者自己建），不進 repo/kit；沒設定檔就跳過，失敗只 log 不擋 DONE。
+- 驗證：真機待驗（需先在 DATA 建 line-notify.json）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
