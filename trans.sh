@@ -7150,16 +7150,77 @@ install_windows() {
 
     apk add wimlib
 
+    # Section 38: ISO cache on the REINSTALL-DATA partition
+    # (cache/windows.iso), so a repeat reinstall of the same machine
+    # skips the aria2 download. Only the known IoT LTSC 2024 ISO is
+    # cached/reused, pinned by size + SHA-256; any other ISO, a
+    # missing DATA partition, a mount failure or a hash mismatch
+    # falls back to the plain download below and never blocks the
+    # install. The cache file is never deleted here: a bad cache is
+    # overwritten after a fresh download verifies.
+    iso_cache_size=5144817664
+    iso_cache_sha256=4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a
+    iso_path=/os/windows.iso
+    data_cache_dir=
+    data_dev_cache=$(find_data_part_dev)
+    if [ -n "$data_dev_cache" ]; then
+        mkdir -p /data-cache
+        if mount -t ntfs3 -o rw "$data_dev_cache" /data-cache 2>/dev/null ||
+            mount -o rw "$data_dev_cache" /data-cache 2>/dev/null; then
+            data_cache_dir=/data-cache/cache
+        else
+            warn "Cannot mount REINSTALL-DATA ($data_dev_cache); ISO cache disabled this run"
+        fi
+    fi
+    iso_cache_hit=false
+    if [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
+        cache_size=$(stat -c %s "$data_cache_dir/windows.iso" 2>/dev/null || echo 0)
+        if [ "$cache_size" = "$iso_cache_size" ]; then
+            info "Found cached windows.iso on REINSTALL-DATA, verifying SHA-256..."
+            cache_sha=$(sha256sum "$data_cache_dir/windows.iso" 2>/dev/null | cut -d' ' -f1)
+            if [ "$cache_sha" = "$iso_cache_sha256" ]; then
+                iso_cache_hit=true
+                iso_path="$data_cache_dir/windows.iso"
+                info "ISO cache hit (SHA-256 OK), skip download"
+            else
+                warn "Cached windows.iso SHA-256 mismatch, downloading fresh"
+            fi
+        else
+            warn "Cached windows.iso size $cache_size != $iso_cache_size, downloading fresh"
+        fi
+    fi
+
     # 断点续装：ISO 已存在且大小一致时跳过下载
-    if [ -f /os/windows.iso ] && iso_file_matches_url_size /os/windows.iso "$iso"; then
+    if $iso_cache_hit; then
+        :
+    elif [ -f /os/windows.iso ] && iso_file_matches_url_size /os/windows.iso "$iso"; then
         info "Windows iso already exists with matching size, skip download"
     else
         rm -f /os/windows.iso /os/windows.iso.aria2
         download $iso /os/windows.iso
     fi
+
+    # Section 38: populate/refresh the DATA cache from the ISO just
+    # used, best-effort. Only when it is the known ISO (size +
+    # SHA-256), so a different ISO never poisons the cache.
+    if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f /os/windows.iso ]; then
+        dl_size=$(stat -c %s /os/windows.iso 2>/dev/null || echo 0)
+        if [ "$dl_size" = "$iso_cache_size" ]; then
+            dl_sha=$(sha256sum /os/windows.iso 2>/dev/null | cut -d' ' -f1)
+            if [ "$dl_sha" = "$iso_cache_sha256" ]; then
+                mkdir -p "$data_cache_dir" &&
+                    cp /os/windows.iso "$data_cache_dir/windows.iso.tmp" &&
+                    mv "$data_cache_dir/windows.iso.tmp" "$data_cache_dir/windows.iso" &&
+                    info "ISO cached to REINSTALL-DATA cache/windows.iso for the next reinstall" ||
+                    warn "Could not cache ISO to REINSTALL-DATA (continuing)"
+            else
+                warn "Downloaded ISO is not the known IoT LTSC ISO (SHA-256 differs); not caching"
+            fi
+        fi
+    fi
     # 续装标记：同一次开机内重跑 /trans.sh 时可跳过清盘（见 should_resume_windows_install）
     : > /tmp/reinstall-resume
-    mount -o ro /os/windows.iso /iso
+    mount -o ro "$iso_path" /iso
 
     sources_boot_wim=$(
         cd /iso

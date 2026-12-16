@@ -16,8 +16,14 @@
 #   3. If a REINSTALL-DATA partition already exists on the system disk:
 #      verifies it is the last partition on the disk and starts at or
 #      after the required DATA start (so OS + installer fit before it).
-#      If both hold, it is reused and this script exits 0. Otherwise it
-#      exits 1 with a clear message; it never deletes or moves DATA.
+#      If both hold, it is reused and this script exits 0 (section 38:
+#      its download caches -- cache\windows.iso, fod\, updates\ --
+#      are kept for the next reinstall and reported; the preserve
+#      switch does not affect DATA reuse, it only protects the last
+#      partition when DATA does not exist yet). More than one
+#      REINSTALL-DATA volume is an error (fail-closed, same rule
+#      trans.sh applies). Otherwise it exits 1 with a clear message;
+#      it never deletes or moves DATA.
 #   4. If no DATA exists: finds the last partition on the system disk
 #      (the one with the highest offset that has a drive letter).
 #      - If that partition already starts at or after the required DATA
@@ -125,7 +131,11 @@ try {
     }
 
     Write-Host "[3/6] Checking for an existing REINSTALL-DATA partition..."
-    $dataVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+    $dataVols = @(Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter })
+    if ($dataVols.Count -gt 1) {
+        Fail ("More than one REINSTALL-DATA volume found ({0}). The reinstall refuses to guess which one is the DATA slot; delete or relabel the extra one and re-run." -f (($dataVols | ForEach-Object { "{0}:" -f $_.DriveLetter }) -join ", "))
+    }
+    $dataVol = $dataVols | Select-Object -First 1
     if ($null -ne $dataVol) {
         $dataPart = Get-Partition -DriveLetter $dataVol.DriveLetter -ErrorAction Stop
         if ($dataPart.DiskNumber -ne $disk.Number) {
@@ -141,8 +151,25 @@ try {
             Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, but OS {2} GB + installer needs it to start at or after {3} MiB. Choose a smaller OS size, or delete DATA and let this script rebuild it." -f $dataVol.DriveLetter, $dataStart, $OsSizeGb, $dataStartMiB)
         }
         Write-Host ""
-        Write-Host "DONE. REINSTALL-DATA already exists and is valid:"
+        Write-Host "DONE. REINSTALL-DATA already exists and is valid (reused, not formatted):"
         Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2}." -f $dataVol.DriveLetter, $dataStart, $disk.Number)
+        # Section 38: report the download caches kept on DATA so the
+        # operator can see the next steps will skip re-downloading.
+        $dataRoot = ("{0}:\" -f $dataVol.DriveLetter)
+        foreach ($cacheItem in @("cache\windows.iso", "fod", "updates")) {
+            $cachePath = Join-Path $dataRoot $cacheItem
+            if (Test-Path $cachePath) {
+                $cacheBytes = (Get-ChildItem $cachePath -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                Write-Host ("  Cache kept: {0} ({1} MiB). Hash is verified before reuse." -f $cachePath, (Get-MiB ([long]$cacheBytes)))
+            } else {
+                Write-Host ("  Cache absent: {0} (will be downloaded this run)." -f $cachePath)
+            }
+        }
+        $freeMiB = Get-MiB ([long]$dataVol.SizeRemaining)
+        Write-Host ("  Free space on DATA: {0} MiB." -f $freeMiB)
+        if ($freeMiB -lt 10240) {
+            Write-Host "  WARNING: less than 10 GiB free; the ISO + update caches may not fit. Caching is best-effort and never blocks the install."
+        }
         exit 0
     }
     Write-Host "      No REINSTALL-DATA partition found."

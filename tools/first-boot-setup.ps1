@@ -29,8 +29,11 @@
 #           Section 36 cleanup phase A: archive the logs to
 #           C:\Windows\Logs\first-boot\, delete the big setup
 #           residue (Windows.old, $Windows.~BT, Intel) and clear the
-#           install caches on the REINSTALL-DATA partition (fod,
-#           updates, intel-nic-driver.zip and the log copy there).
+#           install residue on the REINSTALL-DATA partition
+#           (intel-nic-driver.zip and the log copy there). Section 38:
+#           the fod / updates / cache\windows.iso download caches on
+#           DATA are KEPT so the next reinstall skips re-downloading
+#           them (hash-verified before reuse).
 #           The state
 #           file and the root scripts stay for now: the completion
 #           watcher polls state.txt and first-boot-logon.ps1 may
@@ -547,23 +550,25 @@ function Remove-ResidueTree {
 }
 
 function Remove-DataResidue {
-    # Section 36 (DATA part): once DONE, the install caches on the
-    # REINSTALL-DATA partition are dead weight: fod (language CAB
-    # cache), updates (cumulative update .msu), intel-nic-driver.zip
-    # (driver backup, already installed) and the first-boot-automation
-    # log copy (the archive in $CleanupDir is the keeper). Delete
-    # exactly these four items and nothing else: in preserve mode the
-    # DATA partition may hold user data. The drive letter is never
-    # assumed; Get-DataDrive finds the volume by label. Best-effort:
-    # no DATA partition or a failed delete is logged, never blocks.
+    # Section 36 (DATA part), narrowed by section 38: once DONE,
+    # delete only the install residue on the REINSTALL-DATA
+    # partition: intel-nic-driver.zip (driver backup, already
+    # installed) and the first-boot-automation log copy (the archive
+    # in $CleanupDir is the keeper). The download caches (fod CABs,
+    # updates .msu files, cache\windows.iso) are KEPT for the next
+    # reinstall, which hash-verifies them before reuse and falls
+    # back to downloading on any mismatch. Nothing else is touched:
+    # in preserve mode the DATA partition may hold user data. The
+    # drive letter is never assumed; Get-DataDrive finds the volume
+    # by label. Best-effort: no DATA partition or a failed delete is
+    # logged, never blocks.
     $drive = Get-DataDrive
     if ($null -eq $drive) {
         Write-Log "[CLEANUP] No REINSTALL-DATA partition; DATA cleanup skipped."
         return
     }
+    Write-Log ("[CLEANUP] Keeping download caches on {0}: for the next reinstall (section 38): {1}, {2}, cache\windows.iso." -f $drive, $FodDirName, $UpdatesDirName)
     $targets = @(
-        ("{0}:\{1}" -f $drive, $FodDirName),
-        ("{0}:\{1}" -f $drive, $UpdatesDirName),
         ("{0}:\intel-nic-driver.zip" -f $drive)
     )
     # The DATA log copy only goes once the archive copy really

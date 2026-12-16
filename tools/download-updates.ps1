@@ -37,6 +37,11 @@
 #     hard-coded; D: or E: are never assumed to exist).
 #   - Creates DATA:\updates\ if missing.
 #   - A file that is already present with a matching hash is skipped.
+#   - Section 38: if the Catalog is unreachable but DATA\updates\
+#     already caches a hash-verified target newer than the built-in
+#     KB, that cache is used and the built-in is not downloaded.
+#     Stale targets are removed only after the new set downloaded
+#     OK, so a failed download never destroys a usable cache.
 #   - One cumulative update is required: if neither the Catalog
 #     update nor the built-in KB5132061 can be downloaded, the
 #     script aborts with exit code 1.
@@ -332,6 +337,39 @@ function Get-CatalogDownloadEntries {
     }
 }
 
+function Find-CachedTargetUpdate {
+    param([string]$UpdatesDir)
+    # Section 38: look for a cached cumulative-update target newer
+    # than the built-in KB, verified by the SHA1 in its file name.
+    # Returns a label like "KB5143899 (cached)" or $null. Used only
+    # when the Catalog path failed, so a previous run's newer .msu
+    # is not thrown away for the older built-in download.
+    $bestKb = $BuiltinKb
+    $bestName = $null
+    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter "windows11.0-kb*-x64_*.msu" -File -ErrorAction SilentlyContinue)
+    foreach ($f in $existing) {
+        if ($f.Name -notmatch "^windows11\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$") { continue }
+        $kb = [int]$Matches[1]
+        if ($kb -le $bestKb) { continue }
+        $sha1 = $Matches[2].ToUpperInvariant()
+        try {
+            $actual = (Get-FileHash -Path $f.FullName -Algorithm SHA1 -ErrorAction Stop).Hash.ToUpperInvariant()
+        } catch {
+            Write-Log ("[cache] Could not hash {0}: {1}" -f $f.Name, $_.Exception.Message)
+            continue
+        }
+        if ($actual -ne $sha1) {
+            Write-Log ("[cache] {0} SHA1 mismatch; ignoring the cached file." -f $f.Name)
+            continue
+        }
+        $bestKb = $kb
+        $bestName = $f.Name
+    }
+    if ($null -eq $bestName) { return $null }
+    Write-Log ("[cache] Found hash-verified cached update {0} (KB{1}, newer than built-in KB{2})." -f $bestName, $bestKb, $BuiltinKb)
+    return ("KB{0} (cached on DATA)" -f $bestKb)
+}
+
 function Remove-StaleTargetMsus {
     param([string]$UpdatesDir, [object[]]$KeepEntries)
     # Remove target .msu files from a previous month so first-boot
@@ -378,7 +416,6 @@ $catalogUpdate = Get-LatestCatalogUpdate
 if ($null -ne $catalogUpdate) {
     $catalogEntries = Get-CatalogDownloadEntries -Update $catalogUpdate
     if ($null -ne $catalogEntries) {
-        Remove-StaleTargetMsus -UpdatesDir $updatesDir -KeepEntries $catalogEntries
         $catalogOk = $true
         foreach ($entry in $catalogEntries) {
             if (-not (Get-UpdateFile -Entry $entry -UpdatesDir $updatesDir)) {
@@ -386,10 +423,23 @@ if ($null -ne $catalogUpdate) {
             }
         }
         if ($catalogOk) {
+            # Section 38: remove stale targets only now that the new
+            # set is complete, so a failed download keeps the cache.
+            Remove-StaleTargetMsus -UpdatesDir $updatesDir -KeepEntries $catalogEntries
             $downloadedLabel = ("KB{0} (26100.{1})" -f $catalogUpdate.Kb, $catalogUpdate.Build)
         } else {
             Write-Log ("[catalog] KB{0} download incomplete; falling back to built-in KB5132061." -f $catalogUpdate.Kb)
         }
+    }
+}
+
+if ($null -eq $downloadedLabel) {
+    # Section 38: Catalog unreachable/incomplete, but a newer
+    # hash-verified target may already be cached on DATA from a
+    # previous run. Prefer it over downloading the older built-in.
+    $downloadedLabel = Find-CachedTargetUpdate -UpdatesDir $updatesDir
+    if ($null -ne $downloadedLabel) {
+        Write-Log ("[cache] Using {0}; skipping the built-in KB{1} download." -f $downloadedLabel, $BuiltinKb)
     }
 }
 

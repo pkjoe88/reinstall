@@ -526,6 +526,18 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 驗證：格式檢查（create-user-account／first-boot-setup 純 ASCII＋CRLF、first-boot-logon UTF-8 BOM＋CRLF、括號平衡、無 PS7-only 語法）；diff 範圍審。VM 上沒有真 Windows，未真機驗；下次重灌檢查點：實體螢幕開機直進 user 桌面（不停登入頁、不顯示密碼不正確）、登出自動登回、Winlogon AutoAdminLogon 維持 1／DefaultUserName=user／DefaultDomainName=電腦名／ForceAutoLogon=1、DevicePasswordLessBuildVersion=0、registry 無明文 DefaultPassword、C: 根目錄無 create-user-account.pw、`%TEMP%\first-boot-logon.log` 有 LSA re-store 與 .pw deleted 兩行。
 - 注意：kit 不含這三支腳本（trans.sh 安裝時從 fork 抓），EXE 與 kit 不用重建。代價：.pw（base64 混淆，跟應答檔同等級）在首次登入前留在 C: 根目錄，比 §32 多留一段時間；首次登入重存成功即刪，清理階段保底刪。
 
+### 38. DATA 快取保留：第二次重灌跳過下載（2026-12-16 草稿，`trans.sh`、`tools/first-boot-setup.ps1`、`tools/download-updates.ps1`、`tools/build-data-partition.ps1`）
+
+- 為什麼：2026-12-14、12-15 兩輪重灌，ISO（4.7GB）、FoD 語言包、補釘全部重新下載。查清現況：DATA 分割區本來就沿用不格式化（build-data-partition 驗證通過就 reuse，trans.sh 也保留 DATA 槽），download-fod／download-updates 本來就有「快取齊全＋hash 驗過就跳過」；快取會失是三個原因：(1) ISO 從未存到 DATA，下載到 installer 分割區 `/os/windows.iso`，下次重灌該分割區被清掉；(2) §36 清理完成後刪 DATA 的 fod／updates，把既有的跳過邏輯廢掉；(3) download-updates 在 Catalog 查不到時退回下載較舊的內建 KB，且新包下載前先刪舊 target，下載失敗會把可用快取一起刪掉。阿達拍板保留快取（DATA 空間確認足夠）。
+- 改了什麼：
+  (a) `trans.sh` install_windows：下載前先掛 REINSTALL-DATA（ntfs3 rw，掛不上就停用快取、不擋安裝），`cache/windows.iso` 存在且大小（5,144,817,664）＋SHA-256（4f59662a…）都符就直接掛載使用、跳過 aria2；不符就照舊下載，下載完驗證是已知 IoT LTSC ISO 才複製進快取（tmp＋mv 原子換檔，失敗只 warn）。其他 ISO 不進快取、不會污染。斷點續裝的 /os/windows.iso 邏輯不變。
+  (b) `tools/first-boot-setup.ps1` §36 清理縮小：DATA 只刪 intel-nic-driver.zip 與 log 副本，fod／updates／cache\windows.iso 快取保留給下次重灌（log 明寫保留）。C: 殘留清理與 Phase B 不變。
+  (c) `tools/download-updates.ps1`：Catalog 查不到／下載不完整時，先找 DATA\updates\ 內 hash 驗過、比內建 KB 新的快取 target，有就用它、跳過內建下載；舊 target 改到新包整組下載成功後才刪，下載失敗不毀快取。Catalog 正常時行為不變（查新版、有新抓新刪舊）。
+  (d) `tools/build-data-partition.ps1`：多個 REINSTALL-DATA volume 直接報錯（fail-closed，與 trans.sh exactly-one 規則一致，原本只取第一個）；沿用 DATA 時列出三項快取存在與大小、剩餘空間，少於 10 GiB 警告快取可能放不下（不擋流程）。preserve 勾選與否 DATA 快取都保留，preserve 只管最後分割區保護。
+  (e) download-fod.ps1 不用改：CAB 齊全＋逐檔 SHA-256 驗過本來就跳過 FoD ISO 下載，§36 不再刪 fod 後自動生效。
+- 驗證：格式檢查（ps1 純 ASCII＋CRLF、括號平衡、無 PS7-only 語法；trans.sh bash -n 通過，diff 只在 install_windows 下載段）。VM 上沒有真 Windows／Alpine 真機，未真機驗；下次重灌檢查點：第二次跑 prepare，build-data 顯示 DATA reused＋快取清單、download-fod 顯示 cache complete、download-updates 顯示 [SKIP] 或 [cache]、Alpine 階段顯示 ISO cache hit 跳過 aria2、裝完 DATA 上 fod／updates／cache\windows.iso 都還在。
+- 注意：build-data-partition.ps1 與 download-updates.ps1 在 kit 內，kit 需重包（換這兩檔，EXE 不重編，GUI 未改）；trans.sh／first-boot-setup.ps1 安裝時從 fork 抓。第一次／換機／無快取行為與現在相同，裝完留約 10GB 快取在 DATA。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
