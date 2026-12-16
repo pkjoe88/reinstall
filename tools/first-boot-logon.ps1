@@ -343,6 +343,13 @@ public static class ReinstallLsaSecret
         }
     }
 }
+'@
+        }
+        return [ReinstallLsaSecret]::StoreAndVerify("DefaultPassword", $Password)
+    } catch {
+        return -1
+    }
+}
 
 function Restore-AutoLogonSecret {
     # Re-store the LSA secret from C:\create-user-account.pw

@@ -561,6 +561,12 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 修法：trans.sh 先查 /data-cache/intel-nic-driver.zip 再走掛載；first-boot 清理保留 intel-nic-driver.zip 不刪（§36 原本會刪）。
 - 驗證：bash -n；真機重跑待驗。
 
+## §42 first-boot-logon.ps1 語法修復（2026-12-16）
+
+- 根因：§37 新增 Set-AutoLogonSecret 時漏了 Add-Type here-string 結尾與 try/catch 收尾，腳本 ParserError 從未執行：自動登入沒修、語言/地區/時區設定沒跑、logon-done.marker 沒寫（清理 phase B 因此沒觸發）。2026-12-16 真機停在登入頁查出。
+- 修法：補上 here-string 結尾、StoreAndVerify 呼叫與 catch。
+- 驗證：真機下載新版先做 Parser 檢查再執行，待驗。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
