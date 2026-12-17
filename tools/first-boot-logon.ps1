@@ -36,9 +36,10 @@
 # This script is UTF-8 with BOM and CRLF endings (the completion
 # dialog text is Traditional Chinese).
 
-param([switch]$AutoLogonOnly)
+param([switch]$AutoLogonOnly, [switch]$UnlockConsoleOnly)
 
 $LogFile = Join-Path $env:TEMP "first-boot-logon.log"
+if ($UnlockConsoleOnly) { $LogFile = "$env:SystemDrive\Windows\Logs\first-boot\unlock-console.log" }
 $CountFile = Join-Path $env:TEMP "first-boot-logon.count"
 $MaxAttempts = 5
 $LogonDoneMarker = "$env:SystemDrive\Windows\Logs\first-boot\logon-done.marker"
@@ -421,6 +422,40 @@ function Restore-AutoLogonSecret {
     }
     return $true
 }
+# Section 53 handler: runs as SYSTEM from the
+# UnlockConsoleOnRdpDisconnect event task. Reads the newest
+# LocalSessionManager event 24; only when the disconnected
+# session belongs to the auto-logon (console) account and came
+# from a remote address does it tscon that session back to the
+# console, undoing the disconnect lock. Anything else is logged
+# and ignored, so an Administrator RDP disconnect never puts
+# Administrator on the physical screen.
+function Invoke-UnlockConsole {
+    try {
+        Start-Sleep -Seconds 2
+        $evt = Get-WinEvent -FilterHashtable @{LogName="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"; Id=24} -MaxEvents 1 -ErrorAction Stop
+        if (((Get-Date) - $evt.TimeCreated).TotalMinutes -gt 2) {
+            Write-Log "UnlockConsole: newest disconnect event is stale; ignoring."
+            return
+        }
+        $eventUser = [string]$evt.Properties[0].Value
+        $sessionId = [int]$evt.Properties[1].Value
+        $address = [string]$evt.Properties[2].Value
+        $leaf = ($eventUser -split "\\")[-1]
+        $consoleUser = $null
+        try { $consoleUser = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "DefaultUserName" -ErrorAction Stop).DefaultUserName } catch { $consoleUser = $null }
+        if (-not $consoleUser) { $consoleUser = "user" }
+        if (($leaf -ne $consoleUser) -or ($address -eq "LOCAL") -or ($address -eq "")) {
+            Write-Log ("UnlockConsole: ignoring disconnect (user={0}, session={1}, address={2})." -f $eventUser, $sessionId, $address)
+            return
+        }
+        & "$env:SystemRoot\System32\tscon.exe" $sessionId /dest:console
+        Write-Log ("UnlockConsole: tscon {0} /dest:console exit code {1} (user={2})." -f $sessionId, $LASTEXITCODE, $eventUser)
+    } catch {
+        Write-Log ("WARNING: UnlockConsole failed: {0}" -f $_.Exception.Message)
+    }
+}
+
 function Set-AutoLogonRegistry {
     # Section 37: re-store the secret first; it may be gone even
     # when the registry values look correct.
@@ -474,6 +509,27 @@ function Set-AutoLogonRegistry {
             }
         } catch {
             Write-Log ("WARNING: could not register startup task: {0}" -f $_.Exception.Message)
+        }
+        # Section 53: RDP disconnect of the console account locks
+        # the console session (seen live 2026-12-17), and no policy
+        # stops that lock; section 52 only covers Win+L, idle and
+        # screen saver. Register an event task on LocalSessionManager
+        # event 24 (session disconnected) that re-attaches the
+        # console account's session to the console with tscon,
+        # which leaves it unlocked. The handler ignores other
+        # accounts (Administrator RDP disconnects must not take
+        # over the physical screen) and LOCAL disconnects.
+        try {
+            $unlockAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -UnlockConsoleOnly"
+            $unlockTrigger = New-CimInstance -ClassName MSFT_TaskEventTrigger -Namespace "Root/Microsoft/Windows/TaskScheduler" -ClientOnly
+            $unlockTrigger.Enabled = $true
+            $unlockTrigger.Subscription = '<QueryList><Query Id="0" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"><Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">*[System[(EventID=24)]]</Select></Query></QueryList>'
+            $unlockPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+            $unlockSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+            Register-ScheduledTask -TaskName "UnlockConsoleOnRdpDisconnect" -Action $unlockAction -Trigger $unlockTrigger -Principal $unlockPrincipal -Settings $unlockSettings -Force -ErrorAction Stop | Out-Null
+            Write-Log "UnlockConsoleOnRdpDisconnect event task registered."
+        } catch {
+            Write-Log ("WARNING: could not register unlock-console task: {0}" -f $_.Exception.Message)
         }
         # Section 51/52: no locking. Seen live 2026-12-17: the
         # console session was logged in as user but locked, so the
@@ -744,6 +800,10 @@ try {
 
 try {
     Write-Log "first-boot-logon.ps1 started."
+    if ($UnlockConsoleOnly) {
+        Invoke-UnlockConsole
+        exit 0
+    }
     if ($AutoLogonOnly) {
         Set-AutoLogonRegistry
         exit 0
