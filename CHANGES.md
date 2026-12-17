@@ -614,6 +614,13 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - 真機：console 已自動登入 user 但被鎖定，實體螢幕停密碼頁，不算無人值守桌面。`first-boot-logon.ps1` 無條件設 `DisableLockWorkstation=1`＋`NoLockScreen=1`（在提早返回之前，同 §49 位置）。
 - 驗證：真機待驗（2026-12-18 不 RDP 輪）。
 
+## §52 鎖定修正（草稿，未推）
+
+- §51 把 `DisableLockWorkstation` 寫在 HKLM，但該值是 per-user（HKCU，Remove Lock Computer 使用者原則），HKLM 那份沒作用；`NoLockScreen` 只跳過鎖定畫面圖片，不阻止鎖定。
+- §52：首次登入以 user 身分跑時寫 HKCU `DisableLockWorkstation=1`、關螢幕保護鎖定（`ScreenSaveActive=0`、`ScreenSaverIsSecure=0`）；HKLM 寫 `InactivityTimeoutSecs=0`（關閒置自動鎖定）並保留 `NoLockScreen=1`。SYSTEM 的 `-AutoLogonOnly` 執行跳過 HKCU（會寫到 SYSTEM 設定檔）。
+- 未證實：同帳號 RDP 斷線造成的 console 鎖定沒有官方關閉開關，`DisableLockWorkstation` 是否擋得住未驗；不 RDP 的無人值守輪不受影響。
+- 驗證：推上 fork 後真機待驗（不 RDP 輪看實體螢幕直進桌面；另可手動 Win+L 確認不鎖）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
