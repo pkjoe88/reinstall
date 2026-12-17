@@ -764,6 +764,7 @@ function Install-MasSpareCopy {
             Set-Partition -InputObject $part -NewDriveLetter D -ErrorAction Stop
             Write-Log "[MAS] No D: volume; assigned D: to the REINSTALL-DATA partition."
             $target = Get-Volume -DriveLetter D -ErrorAction Stop
+            $zipPath = "D:\cache\Microsoft-Activation-Script-chts.zip"
         } catch {
             Write-Log ("[MAS] WARNING: could not assign D: ({0}); spare copy stays in the DATA cache." -f $_.Exception.Message)
             return
