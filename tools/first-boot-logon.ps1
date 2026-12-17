@@ -453,6 +453,28 @@ function Set-AutoLogonRegistry {
         $passwordLessPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\PasswordLess\Device"
         $currentPasswordLess = $null
         try { $currentPasswordLess = (Get-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -ErrorAction Stop).DevicePasswordLessBuildVersion } catch { $currentPasswordLess = $null }
+        # Section 49: register the section 46 startup task
+        # unconditionally, before the already-set early return
+        # below. Phase B already writes every value checked there,
+        # so on first logon the values are usually already correct
+        # and the old placement (after the registry writes) was
+        # never reached: the task was never registered and the
+        # secret was never re-stored at boot.
+        try {
+            $taskScript = "$env:SystemDrive\Windows\Logs\first-boot\first-boot-logon.ps1"
+            if ($PSCommandPath -ne $taskScript) {
+                Copy-Item -LiteralPath $PSCommandPath -Destination $taskScript -Force -ErrorAction Stop
+            }
+            $tr = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -AutoLogonOnly"
+            & schtasks.exe /create /tn FirstBootAutoLogon /tr $tr /sc onstart /ru SYSTEM /rl highest /f | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Log "FirstBootAutoLogon startup task registered."
+            } else {
+                Write-Log ("WARNING: schtasks create FirstBootAutoLogon exit code {0}." -f $LASTEXITCODE)
+            }
+        } catch {
+            Write-Log ("WARNING: could not register startup task: {0}" -f $_.Exception.Message)
+        }
         if (($currentAuto -eq "1") -and ($currentUser -eq $accountName) -and ($currentForce -eq "1") -and (-not $hasCount) -and ($currentDomain -eq $env:COMPUTERNAME) -and ($currentPasswordLess -eq 0)) {
             Write-Log "Auto-logon registry values already set; nothing to do."
             return
@@ -481,17 +503,6 @@ function Set-AutoLogonRegistry {
         }
         Set-ItemProperty -Path $passwordLessPath -Name "DevicePasswordLessBuildVersion" -Value 0 -Type DWord -ErrorAction Stop
         try { Remove-ItemProperty -Path $winlogonPath -Name "DefaultPassword" -ErrorAction Stop } catch { }
-        # Section 46: startup task re-stores the LSA secret every
-        # boot (SYSTEM, before logon completes).
-        try {
-            $taskScript = "$env:SystemDrive\Windows\Logs\first-boot\first-boot-logon.ps1"
-            Copy-Item -LiteralPath $PSCommandPath -Destination $taskScript -Force -ErrorAction Stop
-            $tr = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -AutoLogonOnly"
-            & schtasks.exe /create /tn FirstBootAutoLogon /tr $tr /sc onstart /ru SYSTEM /rl highest /f | Out-Null
-            Write-Log "FirstBootAutoLogon startup task registered."
-        } catch {
-            Write-Log ("WARNING: could not register startup task: {0}" -f $_.Exception.Message)
-        }
         Write-Log ("Auto-logon registry values re-asserted (user={0}, ForceAutoLogon=1, DefaultDomainName=computer name, DevicePasswordLessBuildVersion=0)." -f $accountName)
     } catch {
         Write-Log ("WARNING: could not re-assert auto-logon registry values: {0}" -f $_.Exception.Message)
