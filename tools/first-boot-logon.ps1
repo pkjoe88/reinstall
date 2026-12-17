@@ -475,6 +475,24 @@ function Set-AutoLogonRegistry {
         } catch {
             Write-Log ("WARNING: could not register startup task: {0}" -f $_.Exception.Message)
         }
+        # Section 51: no lock screen. Seen live 2026-12-17: the
+        # console session was logged in as user but locked, so the
+        # physical monitor sat at the password prompt - not an
+        # unattended desktop. DisableLockWorkstation stops locking
+        # (Win+L, RDP disconnect); NoLockScreen skips the lock
+        # screen itself. Unconditional, before the early return.
+        try {
+            $policyPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+            Set-ItemProperty -Path $policyPath -Name "DisableLockWorkstation" -Value 1 -Type DWord -ErrorAction Stop
+            $personalizationPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Personalization"
+            if (-not (Test-Path $personalizationPath)) {
+                New-Item -Path $personalizationPath -Force -ErrorAction Stop | Out-Null
+            }
+            Set-ItemProperty -Path $personalizationPath -Name "NoLockScreen" -Value 1 -Type DWord -ErrorAction Stop
+            Write-Log "Lock screen disabled (DisableLockWorkstation=1, NoLockScreen=1)."
+        } catch {
+            Write-Log ("WARNING: could not disable lock screen: {0}" -f $_.Exception.Message)
+        }
         if (($currentAuto -eq "1") -and ($currentUser -eq $accountName) -and ($currentForce -eq "1") -and (-not $hasCount) -and ($currentDomain -eq $env:COMPUTERNAME) -and ($currentPasswordLess -eq 0)) {
             Write-Log "Auto-logon registry values already set; nothing to do."
             return

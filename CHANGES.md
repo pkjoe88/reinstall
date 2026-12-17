@@ -609,6 +609,11 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - §45 LINE 訊息中文讓無 BOM 的 first-boot-setup.ps1 在 cp950 PowerShell ParserError，排程結果 1、階段停住。改英文訊息＋UTF-8 BOM。
 - 驗證：真機待驗。
 
+## §51 關閉鎖定畫面（2026-12-17）
+
+- 真機：console 已自動登入 user 但被鎖定，實體螢幕停密碼頁，不算無人值守桌面。`first-boot-logon.ps1` 無條件設 `DisableLockWorkstation=1`＋`NoLockScreen=1`（在提早返回之前，同 §49 位置）。
+- 驗證：真機待驗（2026-12-18 不 RDP 輪）。
+
 ## 使用方式
 
 下次重灌時跑 fork 版的 `reinstall.bat`（會從
