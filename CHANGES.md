@@ -604,12 +604,10 @@ Enterprise LTSC 2024 繁體中文）時連踩 5 個坑。上游 stage 1 永遠�
 - prepare 新增步驟 4c setup-line-notify.ps1：詢問 LINE token 與 user ID，寫入 DATA\line-notify.json；空白跳過、已有檔案先問是否覆寫、不擋重灌。kit 需重建（新工具＋bat）。
 - 驗證：真機再跑一輪待驗。
 
-## §49 §46 開機排程註冊位置修復（2026-12-17 草稿，未推）
+## §50 first-boot-setup 編碼修復（2026-12-17）
 
-- 根因（靜態審查 fork head 發現，未真機驗）：§46 把 FirstBootAutoLogon 排程註冊寫在 Set-AutoLogonRegistry 的 registry 寫入之後，但函數前面有「值已正確就 return」的提早返回。create-user-account Phase B 本來就把 AutoAdminLogon／DefaultUserName／ForceAutoLogon／DefaultDomainName／DevicePasswordLessBuildVersion 全部寫好，首次登入時值通常已正確 → 提早返回 → 排程永遠沒註冊，§46 開機重存 secret 等於沒做，下一輪重開大概率重演 0xC000006A。
-- 修法：註冊移到提早返回之前、無條件執行；加 $PSCommandPath 自我複製防護（排程以 SYSTEM 從 Logs 副本執行時不再複製到自己）；schtasks 結束碼寫進 log（原版不查、失敗也印 registered）。
-- 未證實：onstart 排程與 Winlogon 自動登入的時序（排程是否趕在 Winlogon 嘗試之前重存 secret）仍要真機驗；log 有 registered 與 re-stored 兩行、且重開直進桌面才算通。
-- kit 不用換（first-boot-logon.ps1 安裝時從 fork 抓）。
+- §45 LINE 訊息中文讓無 BOM 的 first-boot-setup.ps1 在 cp950 PowerShell ParserError，排程結果 1、階段停住。改英文訊息＋UTF-8 BOM。
+- 驗證：真機待驗。
 
 ## 使用方式
 
