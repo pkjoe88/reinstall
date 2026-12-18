@@ -662,3 +662,15 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 阿達明訂：LINE 通知提前，WinPE 階段完成、Windows first-boot 開始時就推，通知用戶用 RDP 以 Administrator 登入一次監看安裝；DONE 時再推一次，通知 RDP 以 user 登入一次完成首次登入設定。
 - first-boot-setup 的 Send-LineDoneNotify 改通用 Send-LineNotify -Text；main 開始時以 marker 防重複推早鳥通知。訊息英文（cp950/BOM 教訓 §50）。
 - 驗證：格式檢查後推 fork，真機下一輪驗兩封 LINE。
+
+## §57 完成通知改立即重新啟動（2026-12-18）
+
+- 真機結果：DONE 後 RDP user 登入、按「立即登出」後實體螢幕停登入頁不自動登回；重新啟動後直進桌面。阿達結論：語言裝完要重新啟動，不是立即登出。
+- 完成對話框改「立即重新啟動」（shutdown /r /t 0），文案同步。
+- 同輪 log 發現 §53 unlock-console 排程註冊失敗：MSFT_TaskEventTrigger 無 Enabled 屬性（Exception setting "Enabled"），拿掉該行，觸發器預設啟用。
+
+## §56 LINE 提前通知失敗重試（2026-12-18）
+
+- §55 靜態審查發現：early marker 在送出失敗時也寫入。first-boot 剛開始時網路或 DATA 磁碟代號可能還沒就緒，Send-LineNotify 失敗後整輪不會再推提前通知，用戶就等不到叫他 RDP Administrator 的那封。
+- Send-LineNotify 改回傳成功/失敗；Invoke-EarlyLineNotify 只在 LINE 真的接受後寫 marker，失敗在每個 stage 邊界重試，DONE 時不再補推（DONE 通知本身會推）。
+- 訊息維持英文；檔案 UTF-8 BOM。真機下一輪驗：WinPE 完成後收到提前通知、DONE 收到第二封。

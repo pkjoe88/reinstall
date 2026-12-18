@@ -716,25 +716,44 @@ try {
 function Send-LineNotify {
     param([string]$Text)
     $drive = Get-DataDrive
-    if ($null -eq $drive) { return }
+    if ($null -eq $drive) { return $false }
     $cfgPath = ("{0}:\line-notify.json" -f $drive)
     if (-not (Test-Path $cfgPath)) {
-        Write-Log "[LINE] No line-notify.json on DATA; completion notification skipped."
-        return
+        Write-Log "[LINE] No line-notify.json on DATA; notification skipped."
+        return $false
     }
     try {
         $cfg = Get-Content $cfgPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
         if ([string]::IsNullOrEmpty($cfg.token) -or [string]::IsNullOrEmpty($cfg.userId)) {
             Write-Log "[LINE] line-notify.json missing token/userId; skipped."
-            return
+            return $false
         }
         $text = $Text
         $body = @{ to = $cfg.userId; messages = @(@{ type = "text"; text = $text }) } | ConvertTo-Json -Depth 4
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $null = Invoke-RestMethod -Uri "https://api.line.me/v2/bot/message/push" -Method Post -Headers @{ Authorization = ("Bearer {0}" -f $cfg.token) } -ContentType "application/json" -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 -ErrorAction Stop
         Write-Log "[LINE] Notification sent."
+        return $true
     } catch {
         Write-Log ("[LINE] WARNING: notification failed: {0}" -f $_.Exception.Message)
+        return $false
+    }
+}
+
+# Section 56: the early (WinPE-done) notification must only be marked
+# sent after LINE actually accepts it. At first-boot start the network
+# or the DATA drive letter may not be ready yet; section 55 wrote the
+# marker even when the send failed, so the one early message was lost
+# for the whole round. Retry at every stage boundary until it sends.
+function Invoke-EarlyLineNotify {
+    $earlyMarker = Join-Path $StateDir "line-early-notify.marker"
+    if (Test-Path $earlyMarker) { return }
+    $sent = $false
+    try { $sent = Send-LineNotify -Text ("Reinstall: WinPE done, {0} first-boot started ({1}). Please RDP log in once as Administrator." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm")) } catch { Write-Log ("[LINE] WARNING: early notify failed: {0}" -f $_.Exception.Message) }
+    if ($sent) {
+        try { Set-Content -Path $earlyMarker -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force } catch { }
+    } else {
+        Write-Log "[LINE] Early notification not sent yet; will retry at the next stage."
     }
 }
 
@@ -855,16 +874,14 @@ try {
     Initialize-FirstBoot
     $state = Get-State
     Write-Log ("Current state: {0} (attempt {1})." -f $state.Stage, $state.Attempts)
-    # Section 55: notify as soon as the WinPE stage is over and
-    # Windows first-boot starts, so the user can RDP in once as
-    # Administrator and watch the install. Once only (marker).
-    $earlyMarker = Join-Path $StateDir "line-early-notify.marker"
-    if (-not (Test-Path $earlyMarker)) {
-        try { Send-LineNotify -Text ("Reinstall: WinPE done, {0} first-boot started ({1}). Please RDP log in once as Administrator." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm")) } catch { Write-Log ("[LINE] WARNING: early notify failed: {0}" -f $_.Exception.Message) }
-        try { Set-Content -Path $earlyMarker -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force } catch { }
-    }
+    # Section 55/56: notify as soon as the WinPE stage is over and
+    # Windows first-boot starts, so the user can RDP in once as
+    # Administrator and watch the install. Marker only after a
+    # successful send; retried at each stage boundary below.
+    Invoke-EarlyLineNotify
     while ($true) {
         $stage = $state.Stage
+        if ($stage -ne "DONE") { Invoke-EarlyLineNotify }
         if ($stage -eq "DONE") {
             Invoke-DoneStage
             break

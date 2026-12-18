@@ -522,7 +522,6 @@ function Set-AutoLogonRegistry {
         try {
             $unlockAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -UnlockConsoleOnly"
             $unlockTrigger = New-CimInstance -ClassName MSFT_TaskEventTrigger -Namespace "Root/Microsoft/Windows/TaskScheduler" -ClientOnly
-            $unlockTrigger.Enabled = $true
             $unlockTrigger.Subscription = '<QueryList><Query Id="0" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"><Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">*[System[(EventID=24)]]</Select></Query></QueryList>'
             $unlockPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
             $unlockSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
@@ -756,12 +755,12 @@ try {
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $label = New-Object System.Windows.Forms.Label
-    $label.Text = "首次安裝已完成，顯示語言已設定為繁體中文。`r`n登出再登入後，介面就會變成中文（會自動登入回桌面）。"
+    $label.Text = "首次安裝已完成，顯示語言已設定為繁體中文。`r`n重新啟動後，介面就會變成中文（會自動登入回桌面）。"
     $label.Location = New-Object System.Drawing.Point(20, 20)
     $label.Size = New-Object System.Drawing.Size(440, 70)
     $form.Controls.Add($label)
     $logoutButton = New-Object System.Windows.Forms.Button
-    $logoutButton.Text = "立即登出"
+    $logoutButton.Text = "立即重新啟動"
     $logoutButton.Location = New-Object System.Drawing.Point(210, 115)
     $logoutButton.Size = New-Object System.Drawing.Size(110, 36)
     $logoutButton.Add_Click({ $form.Tag = "logout"; $form.Close() })
@@ -775,8 +774,8 @@ try {
     $form.AcceptButton = $logoutButton
     [void]$form.ShowDialog()
     if ($form.Tag -eq "logout") {
-        Write-WatcherLog "Completion dialog: sign out now."
-        & shutdown.exe /l
+        Write-WatcherLog "Completion dialog: restart now."
+        & shutdown.exe /r /t 0
     } else {
         Write-WatcherLog "Completion dialog: dismissed (later)."
     }
