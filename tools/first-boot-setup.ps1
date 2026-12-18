@@ -713,7 +713,8 @@ try {
 # ({"token":"...","userId":"U..."}), created by the user on the
 # DATA partition; never in the repo or kit. No config = skip.
 # Best-effort: any failure is logged and never blocks DONE.
-function Send-LineDoneNotify {
+function Send-LineNotify {
+    param([string]$Text)
     $drive = Get-DataDrive
     if ($null -eq $drive) { return }
     $cfgPath = ("{0}:\line-notify.json" -f $drive)
@@ -727,13 +728,13 @@ function Send-LineDoneNotify {
             Write-Log "[LINE] line-notify.json missing token/userId; skipped."
             return
         }
-        $text = ("Reinstall done: {0} first-boot DONE ({1})" -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"))
+        $text = $Text
         $body = @{ to = $cfg.userId; messages = @(@{ type = "text"; text = $text }) } | ConvertTo-Json -Depth 4
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $null = Invoke-RestMethod -Uri "https://api.line.me/v2/bot/message/push" -Method Post -Headers @{ Authorization = ("Bearer {0}" -f $cfg.token) } -ContentType "application/json" -Body ([System.Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 -ErrorAction Stop
-        Write-Log "[LINE] Completion notification sent."
+        Write-Log "[LINE] Notification sent."
     } catch {
-        Write-Log ("[LINE] WARNING: completion notification failed: {0}" -f $_.Exception.Message)
+        Write-Log ("[LINE] WARNING: notification failed: {0}" -f $_.Exception.Message)
     }
 }
 
@@ -826,7 +827,7 @@ function Invoke-DoneStage {
         }
     }
     try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
-    try { Send-LineDoneNotify } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
+    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm")) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."
@@ -853,7 +854,15 @@ try {
     Write-Log "first-boot-setup.ps1 started."
     Initialize-FirstBoot
     $state = Get-State
-    Write-Log ("Current state: {0} (attempt {1})." -f $state.Stage, $state.Attempts)
+    Write-Log ("Current state: {0} (attempt {1})." -f $state.Stage, $state.Attempts)
+    # Section 55: notify as soon as the WinPE stage is over and
+    # Windows first-boot starts, so the user can RDP in once as
+    # Administrator and watch the install. Once only (marker).
+    $earlyMarker = Join-Path $StateDir "line-early-notify.marker"
+    if (-not (Test-Path $earlyMarker)) {
+        try { Send-LineNotify -Text ("Reinstall: WinPE done, {0} first-boot started ({1}). Please RDP log in once as Administrator." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm")) } catch { Write-Log ("[LINE] WARNING: early notify failed: {0}" -f $_.Exception.Message) }
+        try { Set-Content -Path $earlyMarker -Value (Get-Date -Format "yyyy-MM-dd HH:mm:ss") -Encoding ascii -Force } catch { }
+    }
     while ($true) {
         $stage = $state.Stage
         if ($stage -eq "DONE") {

@@ -656,3 +656,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 設定內頁在首次登入後可能仍英文，登出再登入後變中文（完成通知彈窗已提示立即登出）。
 - 程式不需改：現行 first-boot-logon 本來就在首次登入做上述設定。§54 只定流程與判準，安裝驗證不再要求無人值守直進桌面。
 - 過程中 RDP 用 Administrator（阿達 2026-12-18 明訂）：§47 原本在首次登入腳本才啟用 Administrator，安裝過程中 RDP Administrator 進不去（2026-12-18 認證無效）。§54 改在 create-user-account Phase A2（SetupComplete）就以同密碼啟用 Administrator，first-boot 階段即可 RDP Administrator 監看；首次登入腳本的重複啟用保留無害。
+
+## §55 LINE 提前通知（2026-12-18）
+
+- 阿達明訂：LINE 通知提前，WinPE 階段完成、Windows first-boot 開始時就推，通知用戶用 RDP 以 Administrator 登入一次監看安裝；DONE 時再推一次，通知 RDP 以 user 登入一次完成首次登入設定。
+- first-boot-setup 的 Send-LineDoneNotify 改通用 Send-LineNotify -Text；main 開始時以 marker 防重複推早鳥通知。訊息英文（cp950/BOM 教訓 §50）。
+- 驗證：格式檢查後推 fork，真機下一輪驗兩封 LINE。
