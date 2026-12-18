@@ -1,6 +1,6 @@
 # get-iso-link.ps1
 # Calls the ntriver API to generate a fresh tempdelivery direct link for
-# the Windows 11 IoT Enterprise LTSC 2024 ISO.
+# the Windows 11 Enterprise LTSC 2024 zh-TW ISO.
 #
 # The link is valid for about 6 hours and may be bound to this machine's
 # IP, so it must be generated on the target machine, right before the
@@ -19,7 +19,7 @@
 # All output is in English. This script is pure ASCII with CRLF endings.
 
 param(
-    [string]$IsoFileName = "en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso",
+    [string]$IsoFileName = "zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso",
     [Parameter(Mandatory = $true)]
     [string]$OutFile
 )
@@ -66,7 +66,7 @@ try {
             if ([long]::TryParse([string]$len, [ref]$n)) {
                 Write-Host ("      Link answers HEAD, Content-Length {0} bytes." -f $n)
                 if ($n -lt 1000000000) {
-                    Fail ("The link answers HEAD but reports only {0} bytes; the real ISO is about 5,144,817,664 bytes. The link looks wrong; do not use it." -f $n)
+                    Fail ("The link answers HEAD but reports only {0} bytes; the real ISO is about 5,268,121,600 bytes. The link looks wrong; do not use it." -f $n)
                 }
             }
         }

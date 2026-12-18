@@ -53,7 +53,7 @@ setlocal
 cd /d "%~dp0"
 
 REM --- configuration ---
-set "ISO_FILENAME=en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso"
+set "ISO_FILENAME=zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso"
 set "IMAGE_NAME=Windows 11 IoT Enterprise LTSC 2024"
 set "TOOLS_DIR=%~dp0"
 set "REINSTALL_BAT=%~dp0..\reinstall.bat"

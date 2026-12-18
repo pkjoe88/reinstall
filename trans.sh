@@ -7152,14 +7152,14 @@ install_windows() {
 
     # Section 38: ISO cache on the REINSTALL-DATA partition
     # (cache/windows.iso), so a repeat reinstall of the same machine
-    # skips the aria2 download. Only the known IoT LTSC 2024 ISO is
+    # skips the aria2 download. Only the known zh-TW Enterprise LTSC 2024 ISO is
     # cached/reused, pinned by size + SHA-256; any other ISO, a
     # missing DATA partition, a mount failure or a hash mismatch
     # falls back to the plain download below and never blocks the
     # install. The cache file is never deleted here: a bad cache is
     # overwritten after a fresh download verifies.
-    iso_cache_size=5144817664
-    iso_cache_sha256=4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a
+    iso_cache_size=5268121600
+    iso_cache_sha256=3140708fad44a3dda089ec0dfa7a4fd8d0e70d63e31e1bc483404aeb8cab730c
     iso_path=/os/windows.iso
     data_cache_dir=
     data_dev_cache=$(find_data_part_dev)

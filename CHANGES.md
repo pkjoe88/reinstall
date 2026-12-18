@@ -674,3 +674,12 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - §55 靜態審查發現：early marker 在送出失敗時也寫入。first-boot 剛開始時網路或 DATA 磁碟代號可能還沒就緒，Send-LineNotify 失敗後整輪不會再推提前通知，用戶就等不到叫他 RDP Administrator 的那封。
 - Send-LineNotify 改回傳成功/失敗；Invoke-EarlyLineNotify 只在 LINE 真的接受後寫 marker，失敗在每個 stage 邊界重試，DONE 時不再補推（DONE 通知本身會推）。
 - 訊息維持英文；檔案 UTF-8 BOM。真機下一輪驗：WinPE 完成後收到提前通知、DONE 收到第二封。
+
+## §58 直接裝繁體中文 ISO＋轉 IoT＋更新改 wusa（2026-12-18）
+
+- 阿達拍板：改直接裝繁體中文版，裝完再轉 IoTEnterpriseS，再把更新補上。根因：en-US ISO 加語言包後桌面中文但[設定]／Windows 安全性英文，多輪未解。
+- ISO 換官方 zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso（5,268,121,600 bytes，SHA-256 3140708f…730c，ntriver 同來源）：prepare ISO_FILENAME、get-iso-link 預設、trans.sh ISO 快取 size/SHA 同步。DATA 舊 en ISO 快取會因 size 不符自動下載新的覆蓋。
+- LANG 階段：系統地區已 zh-TW 就跳過語言包（繁中 ISO 原生）。
+- 新增 EDITION 階段（DRIVER 後、DONE 前）：EnterpriseS 以公開 GVLK 轉 IoTEnterpriseS（只轉版本，啟用另行），已是 IoT 就跳過，失敗不擋 DONE。
+- 更新改 wusa：2026-12-18 真機 DISM Add-Package checkpoint KB5043080 回 552、target 裝了 UBR 沒變；手動 wusa 兩支都回 0。UPD1/UPD2 改 wusa /quiet /norestart。
+- kit 需重建（prepare bat＋get-iso-link 在 kit 內）；first-boot-setup/trans.sh 安裝時抓 fork。
