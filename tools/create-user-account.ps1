@@ -505,6 +505,30 @@ try {
         }
     }
 
+    # ---- Phase A2 (section 54): enable built-in Administrator early ----
+    # RDP during installation uses Administrator (user is reserved for
+    # the console / first manual logon after DONE). Section 47 enabled
+    # Administrator only in first-boot-logon, which does not run until
+    # someone logs on, so RDP as Administrator failed during the whole
+    # first-boot stage (2026-12-18, credential invalid). Enable it here
+    # in SetupComplete with the same password instead; first-boot-logon
+    # re-asserts it later, harmlessly.
+    if ($userReady -and -not $sshIsBuiltinAdmin) {
+        $pwAdmin = Get-RootPassword
+        if ($null -eq $pwAdmin) {
+            Write-Log "create-user-account: no password available, cannot enable Administrator for RDP"
+        } else {
+            try {
+                $secureAdmin = ConvertTo-SecureString -String $pwAdmin -AsPlainText -Force
+                Set-LocalUser -Name Administrator -Password $secureAdmin -ErrorAction Stop
+                Enable-LocalUser -Name Administrator -ErrorAction Stop
+                Write-Log "create-user-account: Administrator enabled with the same password for RDP during installation (section 54)"
+            } catch {
+                Write-Log ("create-user-account: WARNING: could not enable Administrator: {0}" -f $_.Exception.Message)
+            }
+        }
+    }
+
     # ---- Phase B: switch Winlogon auto-logon to the RDP account ----
     if (-not $userReady) {
         Write-Log ("create-user-account: {0} account not ready, skip auto-logon switch and ssh account deletion" -f $AccountName)

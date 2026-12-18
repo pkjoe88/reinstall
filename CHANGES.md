@@ -648,3 +648,11 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - Fork 之後需跟著上游更新，否則會越差越遠。
 - 以上修改皆未經完整安裝實測：`bash -n` 已通過（reinstall.sh、
   trans.sh、initrd-network.sh），shellcheck 未裝。下次重灌是第一次實測。
+
+## §54 自動登入改為安裝完成後處理（2026-12-18）
+
+- 2026-12-18 嚴格不 RDP 輪：LINE DONE 有到、安裝無人值守跑完，但實體螢幕停登入頁，console 未登入，Security 無自動登入嘗試紀錄（Winlogon 值全對、PasswordLess=0）。首次登入腳本沒登入就不跑，secret 未重存。
+- 阿達拍板：安裝過程不要求自動登入。流程改為 DONE 推 LINE 後手動以 user 登入一次（實體或 RDP），首次登入腳本設好自動登入、啟用 Administrator、語言設定；之後重開直進桌面（2026-12-18 真機已驗：手動登入後重開會進桌面）。
+- 設定內頁在首次登入後可能仍英文，登出再登入後變中文（完成通知彈窗已提示立即登出）。
+- 程式不需改：現行 first-boot-logon 本來就在首次登入做上述設定。§54 只定流程與判準，安裝驗證不再要求無人值守直進桌面。
+- 過程中 RDP 用 Administrator（阿達 2026-12-18 明訂）：§47 原本在首次登入腳本才啟用 Administrator，安裝過程中 RDP Administrator 進不去（2026-12-18 認證無效）。§54 改在 create-user-account Phase A2（SetupComplete）就以同密碼啟用 Administrator，first-boot 階段即可 RDP Administrator 監看；首次登入腳本的重複啟用保留無害。
