@@ -683,3 +683,12 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 新增 EDITION 階段（DRIVER 後、DONE 前）：EnterpriseS 以公開 GVLK 轉 IoTEnterpriseS（只轉版本，啟用另行），已是 IoT 就跳過，失敗不擋 DONE。
 - 更新改 wusa：2026-12-18 真機 DISM Add-Package checkpoint KB5043080 回 552、target 裝了 UBR 沒變；手動 wusa 兩支都回 0。UPD1/UPD2 改 wusa /quiet /norestart。
 - kit 需重建（prepare bat＋get-iso-link 在 kit 內）；first-boot-setup/trans.sh 安裝時抓 fork。
+
+## §59 映像名稱對應繁中 Enterprise ISO（2026-12-18 晚間靜態審查）
+
+- §58 換繁中 Enterprise LTSC ISO，但 prepare 的 IMAGE_NAME 仍是舊的「Windows 11 IoT Enterprise LTSC 2024」；Enterprise ISO 內只有 Enterprise／Enterprise N 兩個映像，trans.sh 整行比對不到會停下來等 SSH 手動輸入 /image-name，無人值守會卡住。
+- prepare IMAGE_NAME 改「Windows 11 Enterprise LTSC 2024」（裝完由 §58 EDITION 階段轉 IoTEnterpriseS）。
+- trans.sh 加備援：找不到指定映像時自動去掉名稱中的「IoT 」再比對一次，仍找不到才照舊等手動輸入。
+- kit 需重建（prepare bat 在 kit 內；GUI 只呼叫 bat，EXE 不用重編）；trans.sh 安裝時抓 fork。
+- 未真機驗：zh-tw ISO 內映像實際名稱未實測，依官方 Enterprise LTSC ISO 結構（Enterprise＋Enterprise N）推定；備援邏輯就是為了名稱推定錯誤時也不卡住。
+- 2026-12-19 早上補第二層備援：prepare 已改非 IoT 名稱後，第一層「去掉 IoT」備援不會觸發；若 zh-tw WIM 實際名稱與推定不同（例如沒年份），仍會卡住等輸入。第二層改為：精確比對失敗時，從映像清單挑唯一的非 N、非 IoT「Enterprise＋LTSC」映像自動用；候選 0 個或 2 個以上不猜、照舊等手動輸入。bash -n 通過，四種清單模擬（有年份／沒年份／含 IoT／無 Enterprise）結果正確。未真機驗。

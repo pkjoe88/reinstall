@@ -7290,6 +7290,29 @@ install_windows() {
                 break
             fi
 
+            # Section 59: zh-TW Enterprise LTSC ISO has no IoT image;
+            # fall back to the same name without "IoT " so an
+            # unattended run does not stall waiting for SSH input.
+            fallback_image_name=$(printf '%s' "$image_name" | sed 's/IoT //')
+            if [ "$fallback_image_name" != "$image_name" ] && matched_image_name=$(printf '%s\n' "$all_image_names" | grep -Fix "$fallback_image_name"); then
+                info "Image '$image_name' not found; using '$matched_image_name' (section 59 fallback)"
+                image_name=$matched_image_name
+                iso_image_index=$(wiminfo "$iso_install_wim" "$image_name" | grep 'Index:' | awk '{print $NF}')
+                break
+            fi
+
+            # Section 59 (2nd fallback): the exact zh-TW WIM name is
+            # untested; if it differs (e.g. no year), pick the single
+            # non-N, non-IoT Enterprise LTSC image instead of stalling.
+            # Ambiguous lists (0 or 2+ candidates) still wait for input.
+            ltsc_candidates=$(printf '%s\n' "$all_image_names" | grep -i 'Enterprise' | grep -i 'LTSC' | grep -vi 'IoT' | grep -viE 'Enterprise N( |$)' || true)
+            if [ -n "$ltsc_candidates" ] && [ "$(printf '%s\n' "$ltsc_candidates" | wc -l)" = 1 ]; then
+                image_name=$ltsc_candidates
+                info "Image name not matched exactly; using sole Enterprise LTSC image '$image_name' (section 59 fallback)"
+                iso_image_index=$(wiminfo "$iso_install_wim" "$image_name" | grep 'Index:' | awk '{print $NF}')
+                break
+            fi
+
             # 匹配失败
             file=/image-name
             error "Invalid image name: $image_name"
