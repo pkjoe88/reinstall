@@ -305,6 +305,15 @@ function Invoke-FodStage {
     $failed = @()
     $needsReboot = $false
     foreach ($cap in $Capabilities) {
+        # Section 65: zh-TW ISO already carries the zh-TW language
+        # capabilities; skip ones already installed instead of
+        # reinstalling them from the FoD cache (which no longer
+        # downloads language CABs).
+        $capState = & dism.exe /online /get-capability /capabilityname:$cap 2>&1 | Out-String
+        if ($capState -match "State\s*:\s*Installed") {
+            Write-Log ("[FOD] {0} is already installed; skipped." -f $cap)
+            continue
+        }
         $ok = $false
         for ($i = 1; $i -le 2; $i++) {
             $useRepo = ""

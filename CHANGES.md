@@ -726,3 +726,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - §63 真機第一跑：D: 刪成功，但 New-Partition 在 149701 MiB 建 DATA 失敗「The specified offset is not valid」——C: 實際結束在 153918 MiB，149701 落在 C: 裡面。DATA 起始是下限不是固定位置。
 - 修法：刪完後重查剩餘分割區，DATA 起始取 max(下限, 最後分割區結束位置)。
 - kit 需重建（build-data-partition 在 kit 內）。
+
+## §65 繁中 ISO 不再下載語言 CAB（2026-12-21）
+
+- 阿達問：已經用繁中 ISO 安裝了，為什麼還下載語言檔。prepare 第 4 步 download-fod 仍抓 6.25GB FoD ISO 只為抽 9 個 CAB，其中 8 個是 zh-TW 語言 CAB，§58 後 LANG 階段已跳過、根本沒人裝。
+- 修法：download-fod 只保留 NetFx3 CAB（FOD 階段還要用）；first-boot FOD 階段先查每個 zh-TW capability 是否已安裝，已安裝就跳過（繁中 ISO 原生帶），缺的才走線上 DISM。
+- kit 需重建（download-fod 在 kit 內；first-boot 安裝時抓 fork）。

@@ -53,15 +53,12 @@ $IsoSha256 = "FDBD87C2CD69BA84EF2EA69D5B468938355D0D634B7DE7A1988480F94713A738"
 # CABs copied out of the ISO into DATA\fod\. Names and sizes verified
 # against the mounted ISO on 2026-12-12. Keep in sync with
 # first-boot-setup.ps1 (LANG offline CABs + FOD /Source repo).
+# Section 65: zh-TW ISO is native Traditional Chinese (section 58),
+# so the zh-TW language CABs are no longer needed. Only NetFx3 is
+# still installed from this cache by the FOD stage. Downloading the
+# 6.25 GB FoD ISO just to extract language CABs nobody installs was
+# wasted time on every fresh DATA.
 $Cabs = @(
-    @{ Name = "Microsoft-Windows-LanguageFeatures-Basic-zh-tw-Package~31bf3856ad364e35~amd64~~.cab"; Size = 71951572 },
-    @{ Name = "Microsoft-Windows-Client-Language-Pack_x64_zh-tw.cab"; Size = 35662276 },
-    @{ Name = "Microsoft-Windows-InternationalFeatures-Taiwan-Package~31bf3856ad364e35~amd64~~.cab"; Size = 23803 },
-    @{ Name = "Microsoft-Windows-LanguageFeatures-Fonts-Hant-Package~31bf3856ad364e35~amd64~~.cab"; Size = 13530376 },
-    @{ Name = "Microsoft-Windows-LanguageFeatures-Handwriting-zh-tw-Package~31bf3856ad364e35~amd64~~.cab"; Size = 17755829 },
-    @{ Name = "Microsoft-Windows-LanguageFeatures-OCR-zh-tw-Package~31bf3856ad364e35~amd64~~.cab"; Size = 3363569 },
-    @{ Name = "Microsoft-Windows-LanguageFeatures-Speech-zh-tw-Package~31bf3856ad364e35~amd64~~.cab"; Size = 49570413 },
-    @{ Name = "Microsoft-Windows-LanguageFeatures-TextToSpeech-zh-tw-Package~31bf3856ad364e35~amd64~~.cab"; Size = 20574971 },
     @{ Name = "Microsoft-Windows-NetFx3-OnDemand-Package~31bf3856ad364e35~amd64~~.cab"; Size = 71321276 }
 )
 
