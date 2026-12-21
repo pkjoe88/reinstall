@@ -216,6 +216,44 @@ try {
         }
     }
 
+    # Section 63: preserve mode off means the last partition is not
+    # kept (trans.sh deletes every non-DATA partition anyway). If it
+    # is not DATA (no label, no markers above), delete it here and
+    # create DATA fresh, instead of stopping and making the user
+    # delete it by hand in PowerShell (2026-12-21, second machine:
+    # D: held old files, user said no preserve, prepare stopped).
+    # Guards: never the system partition, never the partition this
+    # kit is running from, never in preserve mode.
+    if (-not $PreserveLast) {
+        $kitDrive = $null
+        if ($PSScriptRoot -match "^([A-Za-z]):") { $kitDrive = $Matches[1].ToUpper() }
+        if (($last.DriveLetter -ne "C") -and ($last.PartitionNumber -ne $sysPart.PartitionNumber) -and ($kitDrive -ne ([string]$last.DriveLetter).ToUpper())) {
+            Write-Host ("[5/6] Preserve is off and {0}: is not DATA. Deleting {0}: (starts {1} MiB, ends {2} MiB) and creating DATA fresh..." -f $last.DriveLetter, $lastStartMiB, $lastEndMiB)
+            try {
+                Remove-Partition -DriveLetter $last.DriveLetter -Confirm:$false -ErrorAction Stop
+            } catch {
+                Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
+            }
+            $dataSizeMiB = $diskTotalMiB - $dataStartMiB
+            if ($dataSizeMiB -lt $DataMinMiB) {
+                Fail ("Not enough space left for DATA: only {0} MiB from {1} MiB to the end of the disk (minimum 1 GB). Choose a smaller OS size." -f $dataSizeMiB, $dataStartMiB)
+            }
+            Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $dataStartMiB, $dataSizeMiB)
+            $offsetBytes = [long]$dataStartMiB * 1MB
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+            $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
+            $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+            if ($null -eq $checkVol) {
+                Fail "DATA partition was created but no volume with label REINSTALL-DATA and a drive letter was found afterwards."
+            }
+            Write-Host ""
+            Write-Host "DONE. REINSTALL-DATA partition is ready:"
+            Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $dataStartMiB, $dataSizeMiB, $disk.Number)
+            Write-Host "  Driver backup and .msu download will use this partition."
+            exit 0
+        }
+    }
+
     $targetOffsetMiB = $dataStartMiB
     if ($PreserveLast) {
         # Preserve mode: never shrink, delete, or relabel the last

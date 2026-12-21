@@ -713,3 +713,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 另一個現實：DATA 起始 153918 MiB，OS 150GB＋installer 5300MiB 需要 DATA 起始 >=159941 MiB，塞不下；這顆碟 DATA 不動時 OS 上限 144GB。
 - 修法：build-data-partition 在縮小/刪除分支前先查最後分割區的 DATA 標記（cache\windows.iso、line-notify.json、fod、updates、intel-nic-driver.zip、Microsoft-Activation-Script-chts，至少兩個命中）：命中就自動貼回 REINSTALL-DATA 標籤並沿用；起始太早時明確報 OS 上限 GB 數，不再報縮小空間不足。preserve 模式不動。
 - kit 需重建（build-data-partition 在 kit 內）。
+
+## §63 不保留時自動刪最後分割區建 DATA（2026-12-21）
+
+- 換一台電腦測：C: 150GB＋D: 88.1GB（舊檔案、不用保留），prepare 第 1 步停下來要用戶手動刪 D:。阿達明訂不想手動跑 PowerShell，改好再一次測。
+- 修法：preserve 關閉時，最後分割區不是 DATA（無標籤、§62 標記不到兩個）就直接刪掉它、在 DATA 起始位置建新 DATA，不再停下來。preserve 開啟時行為不變，永遠不刪。
+- 防呆：不刪系統分割區、不刪 kit 所在分割區。preserve 沒勾就是不保留的決定，trans.sh 本來也會刪非 DATA 分割區。
+- kit 需重建（build-data-partition 在 kit 內）。
