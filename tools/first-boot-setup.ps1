@@ -964,6 +964,22 @@ function Invoke-DoneStage {
     } catch {
         Write-Log ("[DONE] WARNING: could not hide REINSTALL-DATA: {0}" -f $_.Exception.Message)
     }
+    # Section 77: create D: MYDATA in the unallocated middle
+    # space (between OS/installer and the hidden 10 GB DATA).
+    # Contents are not preserved across reinstalls.
+    try {
+        $sysDisk = (Get-Partition -DriveLetter C -ErrorAction Stop).DiskNumber
+        $diskObj = Get-Disk -Number $sysDisk -ErrorAction Stop
+        if ($diskObj.LargestFreeExtent -gt 1GB) {
+            $myPart = New-Partition -DiskNumber $sysDisk -UseMaximumSize -DriveLetter D -ErrorAction Stop
+            $myPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel "MYDATA" -Confirm:$false -Force -ErrorAction Stop | Out-Null
+            Write-Log "[DONE] D: MYDATA created in the middle space."
+        } else {
+            Write-Log "[DONE] No middle space for MYDATA; skipped."
+        }
+    } catch {
+        Write-Log ("[DONE] WARNING: could not create D: MYDATA: {0}" -f $_.Exception.Message)
+    }
     Write-Log "All first-boot stages are done. This script will not run again."
 }
 

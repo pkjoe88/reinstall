@@ -123,6 +123,9 @@ try {
     if (-not $isGpt) { $baseMiB = 1 }
     $osMiB = $OsSizeGb * 1024
     $dataStartMiB = $baseMiB + $osMiB + $InstallerMiB
+    # Section 77: DATA fixed 10 GB at disk end; middle space
+    # becomes D: MYDATA after install (not preserved).
+    $dataTargetStartMiB = $diskTotalMiB - 10240
     Write-Host ("      System disk: number {0}, {1}, {2} MiB total." -f $disk.Number, $disk.PartitionStyle, $diskTotalMiB)
     Write-Host ("      OS size: {0} GB ({1} MiB). DATA must start at or after {2} MiB." -f $OsSizeGb, $osMiB, $dataStartMiB)
 
@@ -161,7 +164,7 @@ try {
         if ($dataPart.Offset -ne $maxOffset) {
             Fail ("REINSTALL-DATA ({0}:) is not the last partition on the disk. The reinstall refuses a disk where DATA is not last. Delete it or move it to the end first." -f $dataVol.DriveLetter)
         }
-        if ($dataStart -lt $dataStartMiB) {
+        if ([Math]::Abs($dataStart - $dataTargetStartMiB) -gt 32) {
             # Section 68: DATA was built for a smaller OS size and
             # the chosen OS size is not negotiable (140 is not a
             # fixed value). Rebuild DATA at the right start instead
@@ -184,8 +187,8 @@ try {
                 }
             }
             Remove-Partition -DriveLetter $dataVol.DriveLetter -Confirm:$false -ErrorAction Stop
-            $offsetBytes = [long]$dataStartMiB * 1MB
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+            $offsetBytes = [long]$dataTargetStartMiB * 1MB
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 10GB -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {
@@ -198,7 +201,7 @@ try {
             Remove-Item $stashDir -Recurse -Force -ErrorAction SilentlyContinue
             Write-Host ""
             Write-Host "DONE. REINSTALL-DATA rebuilt at the right start, caches restored:"
-            Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2}." -f $checkVol.DriveLetter, $dataStartMiB, $disk.Number)
+            Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2}." -f $checkVol.DriveLetter, $dataTargetStartMiB, $disk.Number)
             exit 0
         }
         Write-Host ""
@@ -294,7 +297,7 @@ try {
             # + D: case, OS 140), creating at $dataStartMiB overlaps
             # C: and New-Partition fails "offset is not valid".
             $remaining = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne "Reserved" })
-            $freeStartMiB = $dataStartMiB
+            $freeStartMiB = $dataTargetStartMiB
             foreach ($rp in $remaining) {
                 $rpEndMiB = Get-MiB ($rp.Offset + $rp.Size)
                 if ($rpEndMiB -gt $freeStartMiB) { $freeStartMiB = $rpEndMiB }
@@ -305,7 +308,7 @@ try {
             }
             Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $freeStartMiB, $dataSizeMiB)
             $offsetBytes = [long]$freeStartMiB * 1MB
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 10GB -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {

@@ -798,3 +798,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - first-boot DONE 結尾移除 DATA 代號；MAS 備份改放 C:\Microsoft-Activation-Script-chts（原本放 D: 其實是 DATA 本身，隱藏後拿不到）。
 - prepare build-data 開頭：DATA 無代號時自動配第一個空代號，後續步驟照常；trans.sh 本來就認標籤。
 - kit 需重建（build-data 在 kit 內）。
+
+## §77 版面 C OS / D MYDATA / DATA 10GB 隱藏（2026-12-21）
+
+- 阿達計畫：C: OS 自訂、D: MYDATA（不保留）、最後 REINSTALL-DATA 固定 10GB 隱藏。只留一版快取 10GB 夠。
+- build-data：DATA 固定建在碟尾 10GB，位置不對就 stash 快取重建；新建也只切 10GB。
+- first-boot DONE：隱藏 DATA 後在中間未配置空間建 D: MYDATA（NTFS），內容不跨重灌保留。
+- kit 需重建（build-data 在 kit 內）。未真機驗。
