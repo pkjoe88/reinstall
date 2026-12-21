@@ -67,7 +67,7 @@ WEB 網址記下來、再手動重開機（`shutdown /r /t 0`），stage-1 不�
 | 4. 下載 FoD CAB | `tools/download-fod.ps1`：把 zh-TW 語言包與語言功能 CAB 快取進 DATA 槽的 `fod\`，first-boot 離線安裝。快取齊全就跳過；第一次要下載微軟官方語言和可選功能 ISO（約 6.25GB，驗 SHA 後只抽需要的 CAB、刪 ISO） | 停下來，不繼續 |
 | 4b. 快取 MAS 備用副本 | `tools/download-mas.ps1`：把 Microsoft-Activation-Script-chts（繁中 MAS）repo zip 下載進 DATA 槽的 `cache\`。安裝完成後 first-boot 在 DONE 階段解壓到 `D:\Microsoft-Activation-Script-chts\`。不能在 prepare 時直接下到 D:，因為重灌時 trans.sh 會刪掉 DATA 以外所有分區，prepare 時的 D: 活不過重灌，只有 DATA 裡的檔案活得下來 | 不停下來：失敗只印 WARNING 繼續（備用工具不是必要步驟）；有舊快取就用舊的，沒有就安裝後 D: 上沒有這份副本 |
 | 5. 現生 ISO 連結 | `tools/get-iso-link.ps1`：呼叫 ntriver API 拿一個新的 tempdelivery 直連 | 停下來，不繼續 |
-| 6. 跑 reinstall.bat | `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 IoT Enterprise LTSC 2024" --os-size-gb <GB>` | reinstall.bat 自己的報錯流程 |
+| 6. 跑 reinstall.bat | `reinstall.bat windows --iso "<現生連結>" --image-name "Windows 11 Enterprise LTSC 2024" --os-size-gb <GB>` | reinstall.bat 自己的報錯流程 |
 
 跑 `reinstall.bat` 之前會先印出摘要、等 10 秒（按任意鍵立刻開始，
 Ctrl+C 中止），因為下一步會清盤重灌。`reinstall.bat` 仍會在 stage-1
@@ -152,7 +152,7 @@ reinstall.bat 之前，會把保留分區上的 kit 複製進 `DATA:\preserved-D
 `tools/get-iso-link.ps1` 呼叫 ntriver API：
 
 ```text
-https://ntriver.org/api/drive/generate-link?filename=en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso
+PUT https://ntriver.org/api/drive/generate-link?filename=zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso
 ```
 
 回傳的 JSON 裡有 `"url"`，就是 tempdelivery 直連。連結有效約 6 小時、

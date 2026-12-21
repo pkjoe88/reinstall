@@ -732,3 +732,8 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 阿達問：已經用繁中 ISO 安裝了，為什麼還下載語言檔。prepare 第 4 步 download-fod 仍抓 6.25GB FoD ISO 只為抽 9 個 CAB，其中 8 個是 zh-TW 語言 CAB，§58 後 LANG 階段已跳過、根本沒人裝。
 - 修法：download-fod 只保留 NetFx3 CAB（FOD 階段還要用）；first-boot FOD 階段先查每個 zh-TW capability 是否已安裝，已安裝就跳過（繁中 ISO 原生帶），缺的才走線上 DISM。
 - kit 需重建（download-fod 在 kit 內；first-boot 安裝時抓 fork）。
+
+## §66 全流程舊假設清理（2026-12-21）
+
+- 阿達要求順便檢查還有哪裡。查到：(1) download-fod §65 後只剩 NetFx3，但仍下載 6.25GB FoD ISO 抽 71MB CAB；改成只查快取、不下載，NetFx3 走線上安裝，永遠 exit 0。(2) first-boot LANG 離線路徑在語言 CAB 不齊時會把空安裝當成功；加不齊就落回線上。(3) prepare bat 的 BOM 讓 @echo off 變亂碼、整支 bat 逐行印出來；拿掉 BOM、第二行 chcp 65001。(4) prepare/docs 舊文字：KB5132061、IoT 映像名、en-us ISO 連結更新為現行繁中流程。
+- kit 需重建（download-fod、prepare bat、docs 在 kit 內；first-boot 安裝時抓 fork）。

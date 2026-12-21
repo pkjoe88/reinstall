@@ -1,6 +1,7 @@
-﻿@echo off
+@echo off
+chcp 65001 >nul
 REM prepare-and-reinstall.bat
-REM One-click prepare and reinstall for Windows 11 IoT Enterprise LTSC 2024.
+REM One-click prepare and reinstall for Windows 11 Enterprise LTSC 2024 (zh-TW, converted to IoTEnterpriseS in first-boot).
 REM Run this file as Administrator on the target machine. It runs the
 REM preparation steps in order, then starts reinstall.bat automatically:
 REM   Step 1. Build the REINSTALL-DATA partition
@@ -8,8 +9,8 @@ REM   Step 1b. (preserve mode only) Copy the preserved partition
 REM   contents into DATA, because trans.sh deletes every non-DATA
 REM   partition during the reinstall
 REM   Step 2. Back up the NIC drivers into DATA
-REM   Step 3. Download KB5132061 into DATA\updates
-REM   Step 4. Download the FoD language/feature CABs into DATA\fod
+REM   Step 3. Download the latest cumulative update into DATA\updates
+REM   Step 4. Check NetFx3 CAB cache in DATA\fod (no download; zh-TW ISO)
 REM   Step 4b. Download Microsoft-Activation-Script-chts into the DATA
 REM   cache (best-effort; first-boot extracts it to
 REM   D:\Microsoft-Activation-Script-chts\ after the reinstall,
@@ -36,7 +37,7 @@ REM it. Step 1b then copies the kit (and, if asked, the whole preserved
 REM drive) into DATA:\preserved-D\, because trans.sh deletes the preserved
 REM partition itself during the reinstall; only the files in DATA survive.
 REM
-REM This file is UTF-8 with BOM and CRLF endings. Commands are pure ASCII.
+REM This file is UTF-8 without BOM (chcp 65001 on line 2) with CRLF endings.
 REM Chinese appears only in REM comments and prompt strings.
 REM
 REM Command-line arguments (2026-12-11, GUI): prepare-and-reinstall.bat [OS_SIZE] [Y|N] [Y|N]
@@ -191,20 +192,18 @@ if errorlevel 1 goto :fail_backup
 call :log "[2/5] NIC driver backup done."
 
 REM --- Step 3: download .msu ---
-call :log "[3/5] Downloading KB5132061 into DATA updates folder..."
+call :log "[3/5] Downloading cumulative update into DATA updates folder..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1"
 if errorlevel 1 goto :fail_msu
-call :log "[3/5] KB5132061 is ready."
+call :log "[3/5] Cumulative update is ready."
 
-REM --- Step 4: download FoD CABs ---
-REM Language pack and feature CABs are cached in DATA\fod so first-boot
-REM installs them offline. Online Install-Language timed out at 600s on
-REM the 2026-12-11 live run; downloading here fails loudly before the
-REM reinstall starts instead of halfway through first-boot.
-call :log "[4/5] Downloading FoD language/feature CABs into DATA fod folder..."
+REM --- Step 4: check FoD cache ---
+REM Section 66: zh-TW ISO needs no language CABs and NetFx3 installs
+REM online, so this step only reports an existing cache, no download.
+call :log "[4/5] Checking NetFx3 CAB cache in DATA fod folder..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-fod.ps1"
 if errorlevel 1 goto :fail_fod
-call :log "[4/5] FoD CABs are ready."
+call :log "[4/5] FoD cache check done."
 
 REM --- Step 4b: cache the MAS spare copy in DATA (best-effort) ---
 REM Section 39: the user wants D:\Microsoft-Activation-Script-chts\
@@ -273,7 +272,7 @@ call :log "[FAIL] See the log file for details. The reinstall was NOT started."
 exit /b 1
 
 :fail_msu
-call :log "[FAIL] Step 3 failed: KB5132061 download did not complete."
+call :log "[FAIL] Step 3 failed: cumulative update download did not complete."
 call :log "[FAIL] See the log file for details. The reinstall was NOT started."
 exit /b 1
 :fail_fod

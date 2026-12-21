@@ -235,6 +235,12 @@ function Invoke-LangStage {
             "Microsoft-Windows-InternationalFeatures-Taiwan-Package~31bf3856ad364e35~amd64~~.cab"
         )
         $cabs = @($cabNames | ForEach-Object { Join-Path $repo $_ } | Where-Object { Test-Path $_ })
+        if ($cabs.Count -lt $cabNames.Count) {
+            # Section 66: language CABs are no longer cached (zh-TW
+            # ISO). An incomplete set must not count as installed.
+            Write-Log ("[LANG] Offline language CABs incomplete ({0}/{1}); falling back to online Install-Language." -f $cabs.Count, $cabNames.Count)
+            $repo = $null
+        } else {
         Write-Log ("[LANG] Offline CAB cache found at {0} ({1} CABs). Installing offline..." -f $repo, $cabs.Count)
         $r = Invoke-JobTimed -Script {
             param([string[]]$Cabs)
@@ -254,6 +260,7 @@ function Invoke-LangStage {
             Write-Log "[LANG] Offline language pack install OK."
         } else {
             Write-Log ("[LANG] Offline install failed (exit {0}); falling back to online Install-Language." -f $r.ExitCode)
+        }
         }
     }
     if (-not $installed -and -not (Test-Network)) {
@@ -294,9 +301,9 @@ function Invoke-FodStage {
     $repo = Get-FodRepo
     $hasNetwork = Test-Network
     if ($null -ne $repo) {
-        Write-Log ("[FOD] Installing 6 zh-TW language capabilities + 2 optional features (NetFx3, SMB1Protocol) offline from {0}..." -f $repo)
+        Write-Log ("[FOD] Checking zh-TW language capabilities (already-installed ones skipped) + NetFx3/SMB1Protocol offline from {0}..." -f $repo)
     } else {
-        Write-Log "[FOD] Installing 6 zh-TW language capabilities + 2 optional features (NetFx3, SMB1Protocol) via online DISM..."
+        Write-Log "[FOD] Checking zh-TW language capabilities (already-installed ones skipped) + NetFx3/SMB1Protocol via online DISM..."
     }
     if (($null -eq $repo) -and (-not $hasNetwork)) {
         Write-Log "[FOD] SKIP: no offline cache and no network. Run install-lang-features.bat manually later."
