@@ -1,5 +1,6 @@
 # get-iso-link.ps1
-# Calls the ntriver API to generate a fresh tempdelivery direct link for
+# Calls the ntriver API (PUT since the 2026-12-20 site change; GET now
+# redirects to the download index) to generate a fresh direct link for
 # the Windows 11 Enterprise LTSC 2024 zh-TW ISO.
 #
 # The link is valid for about 6 hours and may be bound to this machine's
@@ -37,7 +38,7 @@ try {
     Write-Host ("      {0}" -f $ApiUrl)
     $url = $null
     try {
-        $resp = Invoke-RestMethod -Uri $ApiUrl -TimeoutSec 60 -ErrorAction Stop
+        $resp = Invoke-RestMethod -Method Put -Uri $ApiUrl -Headers @{"X-Original-Referrer"="direct"} -TimeoutSec 60 -ErrorAction Stop
         if ($null -ne $resp -and $null -ne $resp.url) {
             $url = [string]$resp.url
         }
@@ -45,7 +46,7 @@ try {
         Write-Host ("      Invoke-RestMethod failed ({0}); trying raw content." -f $_.Exception.Message)
     }
     if ([string]::IsNullOrEmpty($url)) {
-        $raw = (Invoke-WebRequest -Uri $ApiUrl -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop).Content
+        $raw = (Invoke-WebRequest -Method Put -Uri $ApiUrl -Headers @{"X-Original-Referrer"="direct"} -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop).Content
         if ($raw -match '"url"\s*:\s*"([^"]+)"') {
             $url = $Matches[1]
         }

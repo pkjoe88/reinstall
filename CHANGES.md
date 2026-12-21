@@ -692,3 +692,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - kit 需重建（prepare bat 在 kit 內；GUI 只呼叫 bat，EXE 不用重編）；trans.sh 安裝時抓 fork。
 - 未真機驗：zh-tw ISO 內映像實際名稱未實測，依官方 Enterprise LTSC ISO 結構（Enterprise＋Enterprise N）推定；備援邏輯就是為了名稱推定錯誤時也不卡住。
 - 2026-12-19 早上補第二層備援：prepare 已改非 IoT 名稱後，第一層「去掉 IoT」備援不會觸發；若 zh-tw WIM 實際名稱與推定不同（例如沒年份），仍會卡住等輸入。第二層改為：精確比對失敗時，從映像清單挑唯一的非 N、非 IoT「Enterprise＋LTSC」映像自動用；候選 0 個或 2 個以上不猜、照舊等手動輸入。bash -n 通過，四種清單模擬（有年份／沒年份／含 IoT／無 Enterprise）結果正確。未真機驗。
+
+## §60 ntriver API 改 PUT（2026-12-21）
+
+- 2026-12-21 真機 prepare 第 5 步失敗：get-iso-link 用 GET 呼叫 ntriver API 拿不到 URL，重灌未開始（未清盤）。
+- 根因：ntriver 2026-12-20 改版，/api/drive/generate-link 的 GET 改 302 轉下載索引頁；新版 DriveLinkGenerator 改用 PUT（加 X-Original-Referrer header），網頁另有 Turnstile，但 API 本身不驗 token。zh-tw 與舊 en-us 檔名 GET 都一樣被轉，證實是 API 改版不是檔名問題。
+- 修法：get-iso-link.ps1 的 Invoke-RestMethod 與備援 Invoke-WebRequest 都改 -Method Put 並帶 X-Original-Referrer: direct。
+- 驗證：阿達在目標機手動 PUT 實測 success True、bytes 5268121600 與 ISO 大小一致；腳本 ASCII、CRLF、括號平衡檢查通過。kit 需重建（get-iso-link 在 kit 內）。
