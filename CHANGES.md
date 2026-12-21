@@ -699,3 +699,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 根因：ntriver 2026-12-20 改版，/api/drive/generate-link 的 GET 改 302 轉下載索引頁；新版 DriveLinkGenerator 改用 PUT（加 X-Original-Referrer header），網頁另有 Turnstile，但 API 本身不驗 token。zh-tw 與舊 en-us 檔名 GET 都一樣被轉，證實是 API 改版不是檔名問題。
 - 修法：get-iso-link.ps1 的 Invoke-RestMethod 與備援 Invoke-WebRequest 都改 -Method Put 並帶 X-Original-Referrer: direct。
 - 驗證：阿達在目標機手動 PUT 實測 success True、bytes 5268121600 與 ISO 大小一致；腳本 ASCII、CRLF、括號平衡檢查通過。kit 需重建（get-iso-link 在 kit 內）。
+
+## §61 DONE 通知加啟用狀態（2026-12-21）
+
+- 阿達要求：加上是否啟用。2026-12-21 真機輪（§59＋§60）結果：[設定]中文、IoTEnterpriseS、UBR 10253 都通，但 LicenseStatus 5 未啟用，手動 slmgr /ato 回 0x8007007B（GVLK 找 KMS 主機失敗），這輪沒自動吃到數位授權；啟用仍是手動步驟（MAS 備用副本在 D:，腳本不自動跑）。
+- first-boot-setup 新增 Get-ActivationStatusText：查 SoftwareLicensingProduct 的 LicenseStatus，1 寫 Activated、其他寫 NOT activated (LicenseStatus N)、查不到寫 unknown，不擋 DONE。
+- EDITION 轉版後查一次寫 log；DONE 時再查一次寫 log 並加進 DONE LINE 訊息。DONE 當下狀態之後啟用不會更新 LINE。
+- kit 不用重建（first-boot 安裝時抓 fork）。

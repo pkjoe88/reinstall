@@ -460,19 +460,38 @@ function Invoke-UpdateStage {
     return "NEXT"
 }
 
+function Get-ActivationStatusText {
+    # Section 61: report whether Windows is activated.
+    # LicenseStatus 1 = Licensed; 5 = Notification (not activated).
+    try {
+        $p = Get-CimInstance SoftwareLicensingProduct -ErrorAction Stop |
+            Where-Object { $_.PartialProductKey -and $_.Name -like "Windows*" } |
+            Select-Object -First 1
+        if ($null -eq $p) { return "Activation: unknown (no Windows product found)" }
+        if ([int]$p.LicenseStatus -eq 1) { return "Activation: Activated" }
+        return ("Activation: NOT activated (LicenseStatus {0})" -f $p.LicenseStatus)
+    } catch {
+        return ("Activation: unknown ({0})" -f $_.Exception.Message)
+    }
+}
+
 function Invoke-EditionStage {
     # Section 58: zh-TW ISO is EnterpriseS; convert to
     # IoTEnterpriseS with the published GVLK (edition change only,
     # activation is separate). Best-effort, never blocks DONE.
     try {
         $cur = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
-        if ($cur -match "IoTEnterpriseS") { Write-Log "[EDITION] Already IoTEnterpriseS; nothing to do."; return }
-        Write-Log "[EDITION] Converting EnterpriseS to IoTEnterpriseS (GVLK)..."
-        $o = & cscript.exe //nologo "$env:SystemRoot\System32\slmgr.vbs" /ipk KBN8V-HFGQ4-MGXVD-347P6-PDQGT 2>&1 | Out-String
-        Write-Log ("[EDITION] slmgr /ipk: {0}" -f ($o.Trim() -replace "\s+", " "))
-        $after = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
-        if ($after -match "IoTEnterpriseS") { Write-Log "[EDITION] Converted to IoTEnterpriseS." }
-        else { Write-Log "[EDITION] WARNING: edition is not IoTEnterpriseS after conversion." }
+        if ($cur -match "IoTEnterpriseS") {
+            Write-Log "[EDITION] Already IoTEnterpriseS; nothing to do."
+        } else {
+            Write-Log "[EDITION] Converting EnterpriseS to IoTEnterpriseS (GVLK)..."
+            $o = & cscript.exe //nologo "$env:SystemRoot\System32\slmgr.vbs" /ipk KBN8V-HFGQ4-MGXVD-347P6-PDQGT 2>&1 | Out-String
+            Write-Log ("[EDITION] slmgr /ipk: {0}" -f ($o.Trim() -replace "\s+", " "))
+            $after = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
+            if ($after -match "IoTEnterpriseS") { Write-Log "[EDITION] Converted to IoTEnterpriseS." }
+            else { Write-Log "[EDITION] WARNING: edition is not IoTEnterpriseS after conversion." }
+        }
+        Write-Log ("[ACTIVATION] {0}" -f (Get-ActivationStatusText))
     } catch { Write-Log ("[EDITION] WARNING: conversion failed: {0}" -f $_.Exception.Message) }
 }
 
@@ -865,7 +884,9 @@ function Invoke-DoneStage {
         }
     }
     try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
-    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm")) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
+    $activationText = Get-ActivationStatusText
+    Write-Log ("[ACTIVATION] {0}" -f $activationText)
+    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $activationText) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."
