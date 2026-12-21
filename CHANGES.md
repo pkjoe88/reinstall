@@ -764,3 +764,8 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 阿達追問 Win10 更新有沒有改到。實查 Catalog：Win10 21H2 標題只有 (KBxxxx)，不像 Win11 有 (26100.x)，§69 的正則要求 build 會全部不匹配、更新被跳過。
 - 修法：build 改可選，無 build 時用 KB 號排序；排除 Dynamic Cumulative。實查當下最新 KB5143583（2026-12）。
 - kit 需重建（download-updates 在 kit 內）。
+
+## §71 Win10 msu 連結比對漏改（2026-12-21）
+
+- §69 的 linkPattern 替換沒套上（字串不匹配、靜默失敗），仍寫死 windows11.0，Win10 dialog 有連結也比對不到。阿達真機跑出「listed no .msu links」。
+- 修法：linkPattern 用 $MsuPrefix 組。kit 需重建。

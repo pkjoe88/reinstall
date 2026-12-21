@@ -331,7 +331,7 @@ function Get-CatalogDownloadEntries {
         $body = 'updateIDs=[{"size":0,"languages":"","uidInfo":"' + $Update.UpdateId + '","updateID":"' + $Update.UpdateId + '"}]'
         $resp = Invoke-WebRequest -Uri "https://www.catalog.update.microsoft.com/DownloadDialog.aspx" -Method Post -Body $body -ContentType "application/x-www-form-urlencoded" -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
         $html = [string]$resp.Content
-        $linkPattern = "https://[^\s'""<>]+/(windows11\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu)"
+        $linkPattern = "https://[^\s'""<>]+/(" + [regex]::Escape($MsuPrefix) + "-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu)"
         $entries = @()
         $seen = @{}
         foreach ($m in [regex]::Matches($html, $linkPattern)) {
