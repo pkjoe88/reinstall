@@ -188,6 +188,34 @@ try {
         Fail ("The last partition on the disk (number {0}) has no drive letter (system or recovery partition). This script does not delete system partitions. Remove it manually first, or create DATA in Disk Management." -f $last.PartitionNumber)
     }
 
+    # Section 62: the DATA label can be lost after an install (seen
+    # 2026-12-21: D: held the caches but showed no label, so this
+    # script tried to shrink it and failed with a misleading space
+    # message). If the last partition carries at least two known DATA
+    # markers, it is the DATA slot: relabel it and reuse it instead
+    # of shrinking. Markers are files/folders only this flow creates.
+    if (-not $PreserveLast) {
+        $lastRoot = ("{0}:\" -f $last.DriveLetter)
+        $markers = @("cache\windows.iso", "line-notify.json", "fod", "updates", "intel-nic-driver.zip", "Microsoft-Activation-Script-chts")
+        $foundMarkers = @($markers | Where-Object { Test-Path (Join-Path $lastRoot $_) })
+        if ($foundMarkers.Count -ge 2) {
+            Write-Host ("[5/6] {0}: has no REINSTALL-DATA label but carries DATA markers ({1}). Relabelling it as REINSTALL-DATA..." -f $last.DriveLetter, ($foundMarkers -join ", "))
+            Set-Volume -DriveLetter $last.DriveLetter -NewFileSystemLabel $DataLabel -ErrorAction Stop
+            $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+            if (($null -eq $checkVol) -or ($checkVol.DriveLetter -ne $last.DriveLetter)) {
+                Fail ("Relabelling {0}: as REINSTALL-DATA did not take effect." -f $last.DriveLetter)
+            }
+            if ($lastStartMiB -lt $dataStartMiB) {
+                $maxOsGb = [math]::Floor(($lastStartMiB - $baseMiB - $InstallerMiB) / 1024)
+                Fail ("REINSTALL-DATA ({0}:) was recognised by its markers and relabelled, but it starts at {1} MiB and OS {2} GB + installer needs DATA to start at or after {3} MiB. The installer partition must fit between the OS and DATA. Re-run with OS size {4} GB or smaller; the label is already fixed, caches stay untouched." -f $last.DriveLetter, $lastStartMiB, $OsSizeGb, $dataStartMiB, $maxOsGb)
+            }
+            Write-Host ""
+            Write-Host "DONE. REINSTALL-DATA already exists and is valid (relabelled by markers, reused, not formatted):"
+            Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2}." -f $last.DriveLetter, $lastStartMiB, $disk.Number)
+            exit 0
+        }
+    }
+
     $targetOffsetMiB = $dataStartMiB
     if ($PreserveLast) {
         # Preserve mode: never shrink, delete, or relabel the last

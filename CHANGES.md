@@ -706,3 +706,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - first-boot-setup 新增 Get-ActivationStatusText：查 SoftwareLicensingProduct 的 LicenseStatus，1 寫 Activated、其他寫 NOT activated (LicenseStatus N)、查不到寫 unknown，不擋 DONE。
 - EDITION 轉版後查一次寫 log；DONE 時再查一次寫 log 並加進 DONE LINE 訊息。DONE 當下狀態之後啟用不會更新 LINE。
 - kit 不用重建（first-boot 安裝時抓 fork）。
+
+## §62 DATA 標籤遺失時以標記檔認回（2026-12-21）
+
+- 2026-12-21 下一輪 prepare 第 1 步失敗：D:（88.1GB、剩 81.8GB）裝著上一輪快取但 REINSTALL-DATA 標籤不見，build-data-partition 認不出 DATA，想把 D: 縮小重建，報誤導性的空間不足。根因是標籤遺失，不是空間。
+- 另一個現實：DATA 起始 153918 MiB，OS 150GB＋installer 5300MiB 需要 DATA 起始 >=159941 MiB，塞不下；這顆碟 DATA 不動時 OS 上限 144GB。
+- 修法：build-data-partition 在縮小/刪除分支前先查最後分割區的 DATA 標記（cache\windows.iso、line-notify.json、fod、updates、intel-nic-driver.zip、Microsoft-Activation-Script-chts，至少兩個命中）：命中就自動貼回 REINSTALL-DATA 標籤並沿用；起始太早時明確報 OS 上限 GB 數，不再報縮小空間不足。preserve 模式不動。
+- kit 需重建（build-data-partition 在 kit 內）。
