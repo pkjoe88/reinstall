@@ -85,7 +85,7 @@ $FodDirName = "fod"
 $LangPackCabName = "Microsoft-Windows-Client-Language-Pack_x64_zh-tw.cab"
 $MsuPattern = "windows*.0-kb*-x64_*.msu"
 $CheckpointKb = 5043080
-$Stages = @("LANG", "FOD", "UPD1", "UPD2", "DRIVER", "EDITION", "DONE")
+$Stages = @("LANG", "FOD", "UPD1", "UPD2", "UPD3", "DRIVER", "EDITION", "DONE")
 $MaxAttempts = 3
 $MaxRebootsPerStage = 2
 $RebootExitCodes = @(3010, 1641)
@@ -978,6 +978,13 @@ try {
         elseif ($stage -eq "FOD") { $result = Invoke-FodStage }
         elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -CheckpointOnly $true }
         elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -CheckpointOnly $false }
+        # Section 74: second pass over the same .msu set. Win10
+        # cumulative updates have prerequisites (SSU / earlier
+        # cumulative): the first wusa pass only stages the
+        # prerequisite part (UBR 1288 -> 7725 live 2026-12-21),
+        # the target build needs another pass after reboot.
+        # Already-installed returns a warning code, no reboot.
+        elseif ($stage -eq "UPD3") { $result = Invoke-UpdateStage -Stage "UPD3" -CheckpointOnly $false }
         elseif ($stage -eq "DRIVER") { Invoke-DriverStage }
         elseif ($stage -eq "EDITION") { Invoke-EditionStage }
         $nextIndex = $Stages.IndexOf($stage) + 1
