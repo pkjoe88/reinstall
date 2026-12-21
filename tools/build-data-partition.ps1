@@ -148,7 +148,17 @@ try {
             Fail ("REINSTALL-DATA ({0}:) is not the last partition on the disk. The reinstall refuses a disk where DATA is not last. Delete it or move it to the end first." -f $dataVol.DriveLetter)
         }
         if ($dataStart -lt $dataStartMiB) {
-            Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, but OS {2} GB + installer needs it to start at or after {3} MiB. Choose a smaller OS size, or delete DATA and let this script rebuild it." -f $dataVol.DriveLetter, $dataStart, $OsSizeGb, $dataStartMiB)
+            # Section 67: DATA was built for a smaller OS size.
+            # Instead of failing and making the user re-run with a
+            # different size, cap the OS size to what fits before
+            # DATA and hand it back to prepare-and-reinstall.bat
+            # through an override file. Caches stay untouched.
+            $maxOsGb = [math]::Floor(($dataStart - $baseMiB - $InstallerMiB) / 1024)
+            if ($maxOsGb -lt 40) {
+                Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, too early even for the minimum OS size. Delete DATA and let this script rebuild it." -f $dataVol.DriveLetter, $dataStart)
+            }
+            Write-Host ("      NOTE: DATA starts at {0} MiB, so OS {1} GB does not fit before it. Capping OS size to {2} GB for this run." -f $dataStart, $OsSizeGb, $maxOsGb)
+            Set-Content -Path (Join-Path $env:TEMP "prepare-os-size-override.txt") -Value $maxOsGb -Encoding ascii
         }
         Write-Host ""
         Write-Host "DONE. REINSTALL-DATA already exists and is valid (reused, not formatted):"
@@ -207,7 +217,11 @@ try {
             }
             if ($lastStartMiB -lt $dataStartMiB) {
                 $maxOsGb = [math]::Floor(($lastStartMiB - $baseMiB - $InstallerMiB) / 1024)
-                Fail ("REINSTALL-DATA ({0}:) was recognised by its markers and relabelled, but it starts at {1} MiB and OS {2} GB + installer needs DATA to start at or after {3} MiB. The installer partition must fit between the OS and DATA. Re-run with OS size {4} GB or smaller; the label is already fixed, caches stay untouched." -f $last.DriveLetter, $lastStartMiB, $OsSizeGb, $dataStartMiB, $maxOsGb)
+                if ($maxOsGb -lt 40) {
+                    Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, too early even for the minimum OS size. Delete DATA and let this script rebuild it." -f $last.DriveLetter, $lastStartMiB)
+                }
+                Write-Host ("      NOTE: DATA starts at {0} MiB, so OS {1} GB does not fit before it. Capping OS size to {2} GB for this run." -f $lastStartMiB, $OsSizeGb, $maxOsGb)
+                Set-Content -Path (Join-Path $env:TEMP "prepare-os-size-override.txt") -Value $maxOsGb -Encoding ascii
             }
             Write-Host ""
             Write-Host "DONE. REINSTALL-DATA already exists and is valid (relabelled by markers, reused, not formatted):"

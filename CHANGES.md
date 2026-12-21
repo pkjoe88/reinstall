@@ -737,3 +737,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 
 - 阿達要求順便檢查還有哪裡。查到：(1) download-fod §65 後只剩 NetFx3，但仍下載 6.25GB FoD ISO 抽 71MB CAB；改成只查快取、不下載，NetFx3 走線上安裝，永遠 exit 0。(2) first-boot LANG 離線路徑在語言 CAB 不齊時會把空安裝當成功；加不齊就落回線上。(3) prepare bat 的 BOM 讓 @echo off 變亂碼、整支 bat 逐行印出來；拿掉 BOM、第二行 chcp 65001。(4) prepare/docs 舊文字：KB5132061、IoT 映像名、en-us ISO 連結更新為現行繁中流程。
 - kit 需重建（download-fod、prepare bat、docs 在 kit 內；first-boot 安裝時抓 fork）。
+
+## §67 DATA 起始太早時自動縮 OS 大小（2026-12-21）
+
+- DATA 用 140GB 布局建好後改選 150GB，prepare 第 1 步直接失敗要用戶重跑改數字，反覆操作。阿達明訂不要反覆做無意義的操作。
+- 修法：既有 DATA 起始太早時不失敗，算出塞得下的最大 OS GB 數，寫 override 檔給 prepare bat 接手，整輪用縮小後的 OS 大小跑完，快取不動。標記認回分支同理。
+- kit 需重建（build-data-partition、prepare bat 在 kit 內）。

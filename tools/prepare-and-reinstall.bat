@@ -152,9 +152,13 @@ set "PRESERVE_FLAG="
 
 REM --- Step 1: build DATA ---
 call :log "[1/5] Building the REINSTALL-DATA partition..."
+if exist "%TEMP%\prepare-os-size-override.txt" del "%TEMP%\prepare-os-size-override.txt"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% %PRESERVE_FLAG%
 if errorlevel 1 goto :fail_data
 call :log "[1/5] REINSTALL-DATA partition is ready."
+if exist "%TEMP%\prepare-os-size-override.txt" set /p OS_SIZE=<"%TEMP%\prepare-os-size-override.txt"
+if exist "%TEMP%\prepare-os-size-override.txt" del "%TEMP%\prepare-os-size-override.txt"
+call :log "OS size for this run: %OS_SIZE% GB"
 
 REM --- Preserve backup (only when -PreserveLast was used) ---
 REM DATA now exists, so the preserved contents can be copied into it.
