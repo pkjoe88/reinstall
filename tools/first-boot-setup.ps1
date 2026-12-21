@@ -15,7 +15,8 @@
 #           DATA\fod\ when the cache is present (/Source + /LimitAccess),
 #           online otherwise. Returns REBOOT if any DISM call needs a
 #           reboot (exit 3010/1641).
-#   UPD1    Install the KB5043080 checkpoint .msu from the
+#   UPD1    Install the checkpoint .msu (Win11 KB5043080 / Win10
+#           KB5062554, section 74) from the
 #           REINSTALL-DATA partition (X:\updates\...) when present,
 #           then reboot.
 #   UPD2    Install every other cumulative-update .msu in
@@ -52,8 +53,9 @@
 # scheduled task resumes at the next stage after the reboot. A stage
 # may trigger at most 2 reboots; if it asks for a third, the script
 # logs a warning and continues without rebooting (no infinite reboot
-# loop). KB5043080 (UPD1) is superseded: its failure (e.g. exit 552)
-# is logged and never blocks UPD2. A state file records
+# loop). A checkpoint failure (e.g. exit 552) is logged and never
+# blocks UPD2; on Win10 below 19044.6093 UPD2 then skips later KBs
+# loudly (section 74) instead of applying a package that cannot land. A state file records
 # progress so a reboot resumes at the next stage. Each stage is
 # attempted at most 3 times.
 #
@@ -62,8 +64,8 @@
 # .msu files (pre-placed by download-updates.ps1 before reinstall):
 #   X:\updates\windows11.0-kb*-x64_<sha1>.msu
 #   (X: = REINSTALL-DATA partition; the SHA1 embedded in the file
-#   name is verified before install. KB5043080 is the checkpoint
-#   and installs in UPD1; every other KB installs in UPD2.)
+#   name is verified before install. KB5043080 / KB5062554 are the
+#   checkpoints and install in UPD1; every other KB in UPD2.)
 #
 # This script is pure ASCII with CRLF endings.
 
@@ -84,7 +86,11 @@ $UpdatesDirName = "updates"
 $FodDirName = "fod"
 $LangPackCabName = "Microsoft-Windows-Client-Language-Pack_x64_zh-tw.cab"
 $MsuPattern = "windows*.0-kb*-x64_*.msu"
-$CheckpointKb = 5043080
+# Section 74: Win11 checkpoint KB5043080; Win10 checkpoint
+# KB5062554 (2025-07-08, build 19044.6093). Later Win10 cumulative
+# updates require KB5062554 installed first on the standalone
+# package path, so UPD1 installs checkpoints, reboots, UPD2 the rest.
+$CheckpointKbs = @(5043080, 5062554)
 $Stages = @("LANG", "FOD", "UPD1", "UPD2", "UPD3", "DRIVER", "EDITION", "DONE")
 $MaxAttempts = 3
 $MaxRebootsPerStage = 2
@@ -400,7 +406,7 @@ function Get-UpdateMsus {
     # candidate; the SHA1 embedded in the file name is verified
     # before install (no hard-coded KB numbers or hashes, so a
     # newer Catalog download just works). UPD1 takes only the
-    # KB5043080 checkpoint; UPD2 takes everything else. Order is
+    # checkpoint KBs; UPD2 takes everything else. Order is
     # ascending KB number (checkpoint first by stage, then older
     # targets before newer ones). Returns an array (possibly
     # empty) of @{ Kb; Name; Path }.
@@ -414,8 +420,8 @@ function Get-UpdateMsus {
             continue
         }
         $kb = [int]$m.Groups[1].Value
-        if ($CheckpointOnly -and ($kb -ne $CheckpointKb)) { continue }
-        if ((-not $CheckpointOnly) -and ($kb -eq $CheckpointKb)) { continue }
+        if ($CheckpointOnly -and ($kb -notin $CheckpointKbs)) { continue }
+        if ((-not $CheckpointOnly) -and ($kb -in $CheckpointKbs)) { continue }
         Write-Log ("  Found {0} ({1} bytes)." -f $f.FullName, $f.Length)
         $hash = (Get-FileHash -Algorithm SHA1 -Path $f.FullName).Hash
         if ($hash -ne $m.Groups[2].Value.ToUpperInvariant()) {
@@ -431,7 +437,7 @@ function Get-UpdateMsus {
 function Invoke-UpdateStage {
     param([string]$Stage, [bool]$CheckpointOnly)
     if ($CheckpointOnly) {
-        Write-Log ("[{0}] Installing checkpoint KB{1} from REINSTALL-DATA..." -f $Stage, $CheckpointKb)
+        Write-Log ("[{0}] Installing checkpoint update(s) from REINSTALL-DATA..." -f $Stage)
     } else {
         Write-Log ("[{0}] Installing cumulative update(s) from REINSTALL-DATA..." -f $Stage)
     }
@@ -441,6 +447,23 @@ function Invoke-UpdateStage {
         return "NEXT"
     }
     $msus = @(Get-UpdateMsus -DriveLetter $drive -CheckpointOnly $CheckpointOnly)
+    if (-not $CheckpointOnly) {
+        # Section 74: on Win10 below build 19044.6093 the checkpoint
+        # KB5062554 has not landed (missing or failed in UPD1), so a
+        # later cumulative package will not apply; skip it loudly
+        # instead of letting wusa report a misleading result. Windows
+        # Update can still catch up after install.
+        $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
+        if ($null -ne $cv -and [string]$cv.CurrentBuild -eq "19044" -and [int]$cv.UBR -lt 6093) {
+            $kept = @()
+            foreach ($msu in $msus) {
+                if ($msu.Kb -gt 5062554) {
+                    Write-Log ("[{0}] SKIP KB{1}: build 19044.{2} is below 19044.6093; checkpoint KB5062554 must install and reboot first." -f $Stage, $msu.Kb, $cv.UBR)
+                } else { $kept += $msu }
+            }
+            $msus = @($kept)
+        }
+    }
     if ($msus.Count -eq 0) {
         Write-Log ("[{0}] SKIP: no matching .msu found (or SHA1 mismatch) in {1}:\updates\. Update skipped." -f $Stage, $drive)
         return "NEXT"
@@ -978,12 +1001,6 @@ try {
         elseif ($stage -eq "FOD") { $result = Invoke-FodStage }
         elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -CheckpointOnly $true }
         elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -CheckpointOnly $false }
-        # Section 74: second pass over the same .msu set. Win10
-        # cumulative updates have prerequisites (SSU / earlier
-        # cumulative): the first wusa pass only stages the
-        # prerequisite part (UBR 1288 -> 7725 live 2026-12-21),
-        # the target build needs another pass after reboot.
-        # Already-installed returns a warning code, no reboot.
         elseif ($stage -eq "UPD3") { $result = Invoke-UpdateStage -Stage "UPD3" -CheckpointOnly $false }
         elseif ($stage -eq "DRIVER") { Invoke-DriverStage }
         elseif ($stage -eq "EDITION") { Invoke-EditionStage }

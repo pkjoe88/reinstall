@@ -785,3 +785,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - Win10 累積更新有前置條件（SSU／較早累積更新）：KB5143583 第一次 wusa 只裝前置部分（UBR 1288→7725，目標 7943），重開後還要再裝一次，阿達問能否自動。
 - 修法：first-boot 加 UPD3 階段，對同一批 msu 再跑一遍；已裝好的回警告碼、不重開。Win11 多跑一遍無害。
 - kit 不用重建（first-boot 安裝時抓 fork）。
+
+## §75 Win10 checkpoint KB5062554（2026-12-21）
+
+- §74 的 UPD3 第二遍不夠：Win10 最新累積更新獨立安裝前須先有 KB5062554（2025-07-08，build 19044.6093、SSU 19044.6088），原始 19044.1288 直接裝最新版不會套用。
+- 修法：download-updates Win10 連 KB5062554 checkpoint 一起抓；first-boot UPD1 裝 checkpoint（5043080/5062554）、UPD2 裝最新版、UPD3 再跑一遍；UBR<6093 時明確 SKIP 寫 log。
+- kit 需重建（download-updates 在 kit 內）。

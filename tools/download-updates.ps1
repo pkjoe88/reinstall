@@ -81,6 +81,16 @@ $Files = @(
 
 # Section 69: Windows 10 LTSC 2021 (21H2, build 19044) has no
 # built-in fallback .msu; Catalog only, failure skips the update.
+# Section 74: Windows 10 cumulative updates released after
+# 2025-07-08 (e.g. KB5143583, build 19044.7943) require the
+# 2025-07-08 update KB5062554 (build 19044.6093, SSU 19044.6088)
+# installed first when installing the standalone Catalog package
+# (Microsoft KB5143583 notes). The LTSC 2021 base image is
+# 19044.1288, so downloading only the latest .msu leaves first-boot
+# with a package wusa will not apply. Win10 therefore downloads
+# KB5062554 as a checkpoint plus the latest update; first-boot
+# installs the checkpoint in UPD1, reboots, then the latest in UPD2.
+$Win10CheckpointKb = 5062554
 if ($WinVer -eq "10") {
     $CatalogQuery = "Cumulative Update for Windows 10 Version 21H2 for x64-based Systems"
     $CatalogVersionTag = "version 21H2"
@@ -270,6 +280,7 @@ function Get-UpdateFile {
 }
 
 function Get-LatestCatalogUpdate {
+    param([int]$ExactKb = 0)
     # Section 34: find the newest Windows 11 24H2 x64 cumulative
     # update in the Microsoft Update Catalog. Returns a hashtable
     # @{ Kb; Build; UpdateId } or $null when nothing newer than the
@@ -281,8 +292,13 @@ function Get-LatestCatalogUpdate {
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $query = $CatalogQuery
+        if ($ExactKb -gt 0) { $query = ("KB{0}" -f $ExactKb) }
         $url = "https://www.catalog.update.microsoft.com/Search.aspx?q=" + [Uri]::EscapeDataString($query)
-        Write-Log ("[catalog] Checking Microsoft Update Catalog for a newer Win{0} x64 cumulative update..." -f $WinVer)
+        if ($ExactKb -gt 0) {
+            Write-Log ("[catalog] Checking Microsoft Update Catalog for checkpoint KB{0}..." -f $ExactKb)
+        } else {
+            Write-Log ("[catalog] Checking Microsoft Update Catalog for a newer Win{0} x64 cumulative update..." -f $WinVer)
+        }
         $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
         $html = [string]$resp.Content
         $rowPattern = "id='([0-9a-fA-F-]{36})_link'[^>]*>\s*([^<]+?)\s*</a>"
@@ -299,6 +315,7 @@ function Get-LatestCatalogUpdate {
             $km = [regex]::Match($title, ("\(KB(\d+)\)(?:\s*\(" + $CatalogBuildPrefix + "\.(\d+)\))?"))
             if (-not $km.Success) { continue }
             $kb = [int]$km.Groups[1].Value
+            if (($ExactKb -gt 0) -and ($kb -ne $ExactKb)) { continue }
             $build = 0
             if ($km.Groups[2].Success) { $build = [int]$km.Groups[2].Value }
             if (($null -eq $best) -or ($build -gt $best.Build) -or (($build -eq $best.Build) -and ($kb -gt $best.Kb))) {
@@ -306,8 +323,12 @@ function Get-LatestCatalogUpdate {
             }
         }
         if ($null -eq $best) {
-            Write-Log "[catalog] No matching cumulative update row found; using built-in KB5132061."
+            Write-Log "[catalog] No matching cumulative update row found."
             return $null
+        }
+        if ($ExactKb -gt 0) {
+            Write-Log ("[catalog] Checkpoint in Catalog: KB{0}." -f $best.Kb)
+            return $best
         }
         Write-Log ("[catalog] Latest in Catalog: KB{0} ({1}.{2})." -f $best.Kb, $CatalogBuildPrefix, $best.Build)
         if (($WinVer -eq "11") -and ($best.Build -le $BuiltinBuild)) {
@@ -347,7 +368,7 @@ function Get-CatalogDownloadEntries {
             }
         }
         if ($entries.Count -eq 0) {
-            Write-Log ("[catalog] Download dialog for KB{0} listed no .msu links; using built-in KB5132061." -f $Update.Kb)
+            Write-Log ("[catalog] Download dialog for KB{0} listed no .msu links." -f $Update.Kb)
             $dbgIdx = $html.IndexOf(".msu")
             Write-Log ("[catalog] dialog html length {0}, first .msu at {1}" -f $html.Length, $dbgIdx)
             if ($dbgIdx -ge 0) {
@@ -361,7 +382,7 @@ function Get-CatalogDownloadEntries {
         }
         return ,$entries
     } catch {
-        Write-Log ("[catalog] Download dialog failed ({0}); using built-in KB5132061." -f $_.Exception.Message)
+        Write-Log ("[catalog] Download dialog failed ({0})." -f $_.Exception.Message)
         return $null
     }
 }
@@ -374,6 +395,7 @@ function Find-CachedTargetUpdate {
     # when the Catalog path failed, so a previous run's newer .msu
     # is not thrown away for the older built-in download.
     $bestKb = $BuiltinKb
+    if ($WinVer -eq "10") { $bestKb = $Win10CheckpointKb }
     $bestName = $null
     $existing = @(Get-ChildItem -Path $UpdatesDir -Filter ($MsuPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
     foreach ($f in $existing) {
@@ -395,7 +417,24 @@ function Find-CachedTargetUpdate {
         $bestName = $f.Name
     }
     if ($null -eq $bestName) { return $null }
-    Write-Log ("[cache] Found hash-verified cached update {0} (KB{1}, newer than built-in KB{2})." -f $bestName, $bestKb, $BuiltinKb)
+    if ($WinVer -eq "10") {
+        # Section 74: a cached latest update without the KB5062554
+        # checkpoint will not install on the base image; do not
+        # treat it as a usable cache.
+        $checkpointCached = $false
+        foreach ($f in $existing) {
+            if ($f.Name -notmatch ("^" + [regex]::Escape($MsuPrefix) + "-kb" + $Win10CheckpointKb + "-x64_([0-9a-fA-F]{40})\.msu$")) { continue }
+            try {
+                $actual = (Get-FileHash -Path $f.FullName -Algorithm SHA1 -ErrorAction Stop).Hash.ToUpperInvariant()
+            } catch { continue }
+            if ($actual -eq $Matches[1].ToUpperInvariant()) { $checkpointCached = $true }
+        }
+        if (-not $checkpointCached) {
+            Write-Log ("[cache] Cached KB{0} has no hash-verified checkpoint KB{1} beside it; not using it as the update set." -f $bestKb, $Win10CheckpointKb)
+            return $null
+        }
+    }
+    Write-Log ("[cache] Found hash-verified cached update {0} (KB{1})." -f $bestName, $bestKb)
     return ("KB{0} (cached on DATA)" -f $bestKb)
 }
 
@@ -404,14 +443,14 @@ function Remove-StaleTargetMsus {
     # Remove target .msu files from a previous month so first-boot
     # never sees two different targets. Only the generic
     # windows11.0-kb*-x64_*.msu shape is touched, files in the new
-    # set are kept, and the KB5043080 checkpoint is kept (it may
+    # set are kept, and checkpoint files are kept (they may
     # still be needed even when the dialog did not list it).
     $keep = @{}
     foreach ($e in $KeepEntries) { $keep[$e.Name] = $true }
     $existing = @(Get-ChildItem -Path $UpdatesDir -Filter ($MsuPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
     foreach ($f in $existing) {
         if ($keep.ContainsKey($f.Name)) { continue }
-        if ($f.Name -match "^windows11\.0-kb5043080-x64_") { continue }
+        if ($f.Name -match "^windows1[01]\.0-kb(5043080|5062554)-x64_") { continue }
         Write-Log ("[catalog] Removing stale update file {0}." -f $f.Name)
         Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
     }
@@ -444,6 +483,26 @@ $downloadedLabel = $null
 $catalogUpdate = Get-LatestCatalogUpdate
 if ($null -ne $catalogUpdate) {
     $catalogEntries = Get-CatalogDownloadEntries -Update $catalogUpdate
+    if (($null -ne $catalogEntries) -and ($WinVer -eq "10") -and ($catalogUpdate.Kb -gt $Win10CheckpointKb)) {
+        # Section 74: latest alone will not install on 19044.1288;
+        # the KB5062554 checkpoint must be in the same set.
+        $checkpointUpdate = Get-LatestCatalogUpdate -ExactKb $Win10CheckpointKb
+        $checkpointEntries = $null
+        if ($null -ne $checkpointUpdate) {
+            $checkpointEntries = Get-CatalogDownloadEntries -Update $checkpointUpdate
+        }
+        if ($null -eq $checkpointEntries) {
+            Write-Log ("[catalog] Checkpoint KB{0} could not be fetched; not caching the latest update alone." -f $Win10CheckpointKb)
+            $catalogEntries = $null
+        } else {
+            $seenNames = @{}
+            foreach ($entry in $catalogEntries) { $seenNames[$entry.Name] = $true }
+            foreach ($entry in $checkpointEntries) {
+                if (-not $seenNames.ContainsKey($entry.Name)) { $catalogEntries += $entry }
+            }
+            Write-Log ("[catalog] Win10 update set: checkpoint KB{0} first, then KB{1} (first-boot reboots between UPD1 and UPD2)." -f $Win10CheckpointKb, $catalogUpdate.Kb)
+        }
+    }
     if ($null -ne $catalogEntries) {
         $catalogOk = $true
         foreach ($entry in $catalogEntries) {
