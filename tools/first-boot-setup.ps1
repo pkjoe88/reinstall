@@ -896,8 +896,8 @@ function Install-MasSpareCopy {
         Write-Log ("[MAS] WARNING: D: has only {0} bytes free; spare copy skipped." -f $target.SizeRemaining)
         return
     }
-    $destDir = "D:\Microsoft-Activation-Script-chts"
-    $stageDir = "D:\.mas-staging"
+    $destDir = "C:\Microsoft-Activation-Script-chts"
+    $stageDir = "C:\.mas-staging"
     try {
         if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction Stop }
         New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
@@ -951,6 +951,19 @@ function Invoke-DoneStage {
     try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. {3}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $editionText, $activationText) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
+    # Section 76: hide REINSTALL-DATA (remove its drive letter)
+    # so D: stays free for the user's own use. Scripts find DATA
+    # by label; prepare assigns a letter again next reinstall.
+    try {
+        $hideDrive = Get-DataDrive
+        if ($null -ne $hideDrive) {
+            $hidePart = Get-Partition -DriveLetter $hideDrive -ErrorAction Stop
+            Remove-PartitionAccessPath -InputObject $hidePart -AccessPath ("{0}:\" -f $hideDrive) -ErrorAction Stop
+            Write-Log ("[DONE] REINSTALL-DATA drive letter {0}: removed (hidden)." -f $hideDrive)
+        }
+    } catch {
+        Write-Log ("[DONE] WARNING: could not hide REINSTALL-DATA: {0}" -f $_.Exception.Message)
+    }
     Write-Log "All first-boot stages are done. This script will not run again."
 }
 

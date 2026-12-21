@@ -131,6 +131,20 @@ try {
     }
 
     Write-Host "[3/6] Checking for an existing REINSTALL-DATA partition..."
+    # Section 76: DATA is hidden (no letter) after DONE; assign
+    # the first free letter so prepare can use it again.
+    $hiddenVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -eq $_.DriveLetter } | Select-Object -First 1
+    if ($null -ne $hiddenVol) {
+        $usedLetters = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
+        foreach ($cand in @("D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z")) {
+            if ($usedLetters -notcontains $cand) {
+                $hiddenPart = Get-Partition -Volume $hiddenVol -ErrorAction Stop
+                Set-Partition -InputObject $hiddenPart -NewDriveLetter $cand -ErrorAction Stop
+                Write-Host ("      REINSTALL-DATA was hidden; assigned {0}: for prepare." -f $cand)
+                break
+            }
+        }
+    }
     $dataVols = @(Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter })
     if ($dataVols.Count -gt 1) {
         Fail ("More than one REINSTALL-DATA volume found ({0}). The reinstall refuses to guess which one is the DATA slot; delete or relabel the extra one and re-run." -f (($dataVols | ForEach-Object { "{0}:" -f $_.DriveLetter }) -join ", "))

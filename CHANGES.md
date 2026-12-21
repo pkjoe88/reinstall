@@ -791,3 +791,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - §74 的 UPD3 第二遍不夠：Win10 最新累積更新獨立安裝前須先有 KB5062554（2025-07-08，build 19044.6093、SSU 19044.6088），原始 19044.1288 直接裝最新版不會套用。
 - 修法：download-updates Win10 連 KB5062554 checkpoint 一起抓；first-boot UPD1 裝 checkpoint（5043080/5062554）、UPD2 裝最新版、UPD3 再跑一遍；UBR<6093 時明確 SKIP 寫 log。
 - kit 需重建（download-updates 在 kit 內）。
+
+## §76 REINSTALL-DATA 隱藏（2026-12-21）
+
+- 阿達的 D: 有其他用途，拍板 DATA 隱藏不給代號。
+- first-boot DONE 結尾移除 DATA 代號；MAS 備份改放 C:\Microsoft-Activation-Script-chts（原本放 D: 其實是 DATA 本身，隱藏後拿不到）。
+- prepare build-data 開頭：DATA 無代號時自動配第一個空代號，後續步驟照常；trans.sh 本來就認標籤。
+- kit 需重建（build-data 在 kit 內）。
