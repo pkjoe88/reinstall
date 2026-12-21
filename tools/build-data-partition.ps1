@@ -234,12 +234,23 @@ try {
             } catch {
                 Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
             }
-            $dataSizeMiB = $diskTotalMiB - $dataStartMiB
-            if ($dataSizeMiB -lt $DataMinMiB) {
-                Fail ("Not enough space left for DATA: only {0} MiB from {1} MiB to the end of the disk (minimum 1 GB). Choose a smaller OS size." -f $dataSizeMiB, $dataStartMiB)
+            # Section 64: DATA must start at or after $dataStartMiB,
+            # but also after every remaining partition. When the
+            # deleted partition started after $dataStartMiB (C: 150 GB
+            # + D: case, OS 140), creating at $dataStartMiB overlaps
+            # C: and New-Partition fails "offset is not valid".
+            $remaining = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne "Reserved" })
+            $freeStartMiB = $dataStartMiB
+            foreach ($rp in $remaining) {
+                $rpEndMiB = Get-MiB ($rp.Offset + $rp.Size)
+                if ($rpEndMiB -gt $freeStartMiB) { $freeStartMiB = $rpEndMiB }
             }
-            Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $dataStartMiB, $dataSizeMiB)
-            $offsetBytes = [long]$dataStartMiB * 1MB
+            $dataSizeMiB = $diskTotalMiB - $freeStartMiB
+            if ($dataSizeMiB -lt $DataMinMiB) {
+                Fail ("Not enough space left for DATA: only {0} MiB from {1} MiB to the end of the disk (minimum 1 GB). Choose a smaller OS size." -f $dataSizeMiB, $freeStartMiB)
+            }
+            Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $freeStartMiB, $dataSizeMiB)
+            $offsetBytes = [long]$freeStartMiB * 1MB
             $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
@@ -248,7 +259,7 @@ try {
             }
             Write-Host ""
             Write-Host "DONE. REINSTALL-DATA partition is ready:"
-            Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $dataStartMiB, $dataSizeMiB, $disk.Number)
+            Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $freeStartMiB, $dataSizeMiB, $disk.Number)
             Write-Host "  Driver backup and .msu download will use this partition."
             exit 0
         }

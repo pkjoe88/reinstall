@@ -720,3 +720,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 修法：preserve 關閉時，最後分割區不是 DATA（無標籤、§62 標記不到兩個）就直接刪掉它、在 DATA 起始位置建新 DATA，不再停下來。preserve 開啟時行為不變，永遠不刪。
 - 防呆：不刪系統分割區、不刪 kit 所在分割區。preserve 沒勾就是不保留的決定，trans.sh 本來也會刪非 DATA 分割區。
 - kit 需重建（build-data-partition 在 kit 內）。
+
+## §64 刪分割區後 DATA 起始取空閒空間起點（2026-12-21）
+
+- §63 真機第一跑：D: 刪成功，但 New-Partition 在 149701 MiB 建 DATA 失敗「The specified offset is not valid」——C: 實際結束在 153918 MiB，149701 落在 C: 裡面。DATA 起始是下限不是固定位置。
+- 修法：刪完後重查剩餘分割區，DATA 起始取 max(下限, 最後分割區結束位置)。
+- kit 需重建（build-data-partition 在 kit 內）。
