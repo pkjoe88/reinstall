@@ -805,3 +805,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - build-data：DATA 固定建在碟尾 10GB，位置不對就 stash 快取重建；新建也只切 10GB。
 - first-boot DONE：隱藏 DATA 後在中間未配置空間建 D: MYDATA（NTFS），內容不跨重灌保留。
 - kit 需重建（build-data 在 kit 內）。未真機驗。
+
+## §78 明天真機前審查修正（2026-12-21 草稿，未推）
+
+- §77 first-boot 建 MYDATA 前沒處理 installer 分割區（標籤 inst_*、5.3GB、通常佔 D:）：D: 被佔時 MYDATA 建不起來；installer 無代號時 MYDATA 會建在它後面、中間留 5.3GB 殘骸。修法：DONE 隱藏 DATA 後先刪同碟 inst_* 分割區，再建 D: MYDATA。
+- build-data 空間檢查仍是舊假設（installer 後留 1GB 就過）：OS 選太大會通過 prepare、重開後才在 trans.sh 撞 DATA。修法：OS+installer 結束位置不得超過碟尾 10GB DATA 起始，超了直接報這顆碟 OS 上限 GB 數。
+- DATA 重建 stash 加大小守門：快取超過 9GB（例如兩版 ISO 都留著）時在刪 DATA 前停下，不在還原一半才失敗。
+- kit 需重建（build-data 在 kit 內；first-boot 安裝時抓 fork）。未真機驗。

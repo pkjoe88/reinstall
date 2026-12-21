@@ -964,11 +964,22 @@ function Invoke-DoneStage {
     } catch {
         Write-Log ("[DONE] WARNING: could not hide REINSTALL-DATA: {0}" -f $_.Exception.Message)
     }
-    # Section 77: create D: MYDATA in the unallocated middle
-    # space (between OS/installer and the hidden 10 GB DATA).
-    # Contents are not preserved across reinstalls.
+    # Section 77/78: create D: MYDATA in the unallocated middle
+    # space (between OS and the hidden 10 GB DATA). The installer
+    # partition (label inst_*, usually D:) still sits between OS
+    # and the middle space at DONE; delete it first or MYDATA
+    # either fails on the taken D: letter or loses 5.3 GB to a
+    # leftover installer partition. Contents are not preserved.
     try {
         $sysDisk = (Get-Partition -DriveLetter C -ErrorAction Stop).DiskNumber
+        $instVol = Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemLabel -like "inst_*" } | Select-Object -First 1
+        if ($null -ne $instVol) {
+            $instPart = if ($null -ne $instVol.DriveLetter) { Get-Partition -DriveLetter $instVol.DriveLetter -ErrorAction Stop } else { Get-Partition -Volume $instVol -ErrorAction Stop }
+            if (($instPart.DiskNumber -eq $sysDisk) -and ($instVol.FileSystemLabel -ne "REINSTALL-DATA")) {
+                Remove-Partition -InputObject $instPart -Confirm:$false -ErrorAction Stop
+                Write-Log ("[DONE] Installer partition {0} deleted before MYDATA creation." -f $instVol.FileSystemLabel)
+            }
+        }
         $diskObj = Get-Disk -Number $sysDisk -ErrorAction Stop
         if ($diskObj.LargestFreeExtent -gt 1GB) {
             $myPart = New-Partition -DiskNumber $sysDisk -UseMaximumSize -DriveLetter D -ErrorAction Stop

@@ -132,6 +132,14 @@ try {
     if (($dataStartMiB + $DataMinMiB) -gt $diskTotalMiB) {
         Fail ("Disk too small: {0} MiB total, need {1} MiB for EFI/MSR + OS {2} GB + installer + DATA (min 1 GB). Choose a smaller OS size." -f $diskTotalMiB, ($dataStartMiB + $DataMinMiB), $OsSizeGb)
     }
+    # Section 78: DATA is fixed at the disk tail (10 GB), so OS +
+    # installer must end at or before the DATA target start; the
+    # old check only required 1 GB after the installer and let an
+    # oversized OS through to fail in trans.sh after reboot.
+    if ($dataStartMiB -gt $dataTargetStartMiB) {
+        $maxOsGb = [math]::Floor(($dataTargetStartMiB - $baseMiB - $InstallerMiB) / 1024)
+        Fail ("OS size {0} GB is too large for this disk: OS + installer would overlap the 10 GB REINSTALL-DATA at the disk tail. Maximum OS size here is {1} GB (leaving no MYDATA space). Choose a smaller OS size." -f $OsSizeGb, $maxOsGb)
+    }
 
     Write-Host "[3/6] Checking for an existing REINSTALL-DATA partition..."
     # Section 76: DATA is hidden (no letter) after DONE; assign
@@ -185,6 +193,14 @@ try {
                     Copy-Item $srcPath -Destination $stashDir -Recurse -Force -ErrorAction Stop
                     Write-Host ("      Stashed {0}" -f $item)
                 }
+            }
+            # Section 78: the rebuilt DATA is only 10 GB; if the
+            # stash (e.g. both Win10 and Win11 ISO caches) cannot
+            # fit, stop before deleting DATA instead of failing
+            # halfway through the restore.
+            $stashBytes = (Get-ChildItem $stashDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            if ([long]$stashBytes -gt 9GB) {
+                Fail ("Stashed caches are {0} MiB and will not fit the fixed 10 GB REINSTALL-DATA. DATA was not deleted; caches are also stashed in C:\prepare-data-stash. Keep only one version cache on DATA and re-run." -f (Get-MiB ([long]$stashBytes)))
             }
             Remove-Partition -DriveLetter $dataVol.DriveLetter -Confirm:$false -ErrorAction Stop
             $offsetBytes = [long]$dataTargetStartMiB * 1MB
