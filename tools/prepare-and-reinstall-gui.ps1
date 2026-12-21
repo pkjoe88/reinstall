@@ -84,7 +84,7 @@ try {
 # --- form ---
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "一鍵備妥＋重灌（GUI）"
-$form.Size = New-Object System.Drawing.Size(660, 600)
+$form.Size = New-Object System.Drawing.Size(660, 628)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedDialog"
 $form.MaximizeBox = $false
@@ -127,9 +127,28 @@ $lblUnalloc.Location = New-Object System.Drawing.Point(16, 96)
 $lblUnalloc.Size = New-Object System.Drawing.Size(620, 20)
 $form.Controls.Add($lblUnalloc)
 
+$lblWinVer = New-Object System.Windows.Forms.Label
+$lblWinVer.Text = "安裝版本："
+$lblWinVer.Location = New-Object System.Drawing.Point(16, 128)
+$lblWinVer.Size = New-Object System.Drawing.Size(120, 20)
+$form.Controls.Add($lblWinVer)
+
+$radWin11 = New-Object System.Windows.Forms.RadioButton
+$radWin11.Text = "Windows 11 LTSC 2024"
+$radWin11.Location = New-Object System.Drawing.Point(150, 124)
+$radWin11.Size = New-Object System.Drawing.Size(200, 24)
+$radWin11.Checked = $true
+$form.Controls.Add($radWin11)
+
+$radWin10 = New-Object System.Windows.Forms.RadioButton
+$radWin10.Text = "Windows 10 LTSC 2021"
+$radWin10.Location = New-Object System.Drawing.Point(360, 124)
+$radWin10.Size = New-Object System.Drawing.Size(200, 24)
+$form.Controls.Add($radWin10)
+
 $lblOs = New-Object System.Windows.Forms.Label
 $lblOs.Text = "OS 大小 (GB)："
-$lblOs.Location = New-Object System.Drawing.Point(16, 128)
+$lblOs.Location = New-Object System.Drawing.Point(16, 156)
 $lblOs.Size = New-Object System.Drawing.Size(120, 20)
 $form.Controls.Add($lblOs)
 
@@ -142,60 +161,60 @@ if ($script:diskGb -gt 0) {
 }
 $numOs.Value = 140
 $numOs.Increment = 10
-$numOs.Location = New-Object System.Drawing.Point(150, 124)
+$numOs.Location = New-Object System.Drawing.Point(150, 152)
 $numOs.Size = New-Object System.Drawing.Size(90, 24)
 $form.Controls.Add($numOs)
 
 $lblOsNote = New-Object System.Windows.Forms.Label
 $lblOsNote.Text = "預設 140，最小 40"
-$lblOsNote.Location = New-Object System.Drawing.Point(250, 128)
+$lblOsNote.Location = New-Object System.Drawing.Point(250, 156)
 $lblOsNote.Size = New-Object System.Drawing.Size(380, 20)
 $form.Controls.Add($lblOsNote)
 
 $lblEstimate = New-Object System.Windows.Forms.Label
-$lblEstimate.Location = New-Object System.Drawing.Point(16, 156)
+$lblEstimate.Location = New-Object System.Drawing.Point(16, 184)
 $lblEstimate.Size = New-Object System.Drawing.Size(620, 20)
 $form.Controls.Add($lblEstimate)
 
 $chkPreserve = New-Object System.Windows.Forms.CheckBox
 $chkPreserve.Text = "保留最後一顆分區，在其後面建 DATA（不縮小、不刪除、不改標籤）"
-$chkPreserve.Location = New-Object System.Drawing.Point(16, 188)
+$chkPreserve.Location = New-Object System.Drawing.Point(16, 216)
 $chkPreserve.Size = New-Object System.Drawing.Size(620, 24)
 $form.Controls.Add($chkPreserve)
 
 $lblPreserveNote = New-Object System.Windows.Forms.Label
-$lblPreserveNote.Location = New-Object System.Drawing.Point(36, 214)
+$lblPreserveNote.Location = New-Object System.Drawing.Point(36, 242)
 $lblPreserveNote.Size = New-Object System.Drawing.Size(600, 36)
 $form.Controls.Add($lblPreserveNote)
 
 $chkWhole = New-Object System.Windows.Forms.CheckBox
 $chkWhole.Text = "同時把整顆保留磁碟的內容都複製到 DATA（預設只複製 kit）"
-$chkWhole.Location = New-Object System.Drawing.Point(36, 252)
+$chkWhole.Location = New-Object System.Drawing.Point(36, 280)
 $chkWhole.Size = New-Object System.Drawing.Size(600, 24)
 $chkWhole.Enabled = $false
 $form.Controls.Add($chkWhole)
 
 $btnStart = New-Object System.Windows.Forms.Button
 $btnStart.Text = "開始備妥＋重灌"
-$btnStart.Location = New-Object System.Drawing.Point(16, 292)
+$btnStart.Location = New-Object System.Drawing.Point(16, 320)
 $btnStart.Size = New-Object System.Drawing.Size(200, 36)
 $form.Controls.Add($btnStart)
 
 $btnClose = New-Object System.Windows.Forms.Button
 $btnClose.Text = "關閉"
-$btnClose.Location = New-Object System.Drawing.Point(232, 292)
+$btnClose.Location = New-Object System.Drawing.Point(232, 320)
 $btnClose.Size = New-Object System.Drawing.Size(100, 36)
 $form.Controls.Add($btnClose)
 
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "尚未開始"
-$lblStatus.Location = New-Object System.Drawing.Point(16, 340)
+$lblStatus.Location = New-Object System.Drawing.Point(16, 368)
 $lblStatus.Size = New-Object System.Drawing.Size(620, 36)
 $form.Controls.Add($lblStatus)
 
 $lblHint = New-Object System.Windows.Forms.Label
 $lblHint.Text = "詳細輸出在黑色命令視窗裡；stage-1 問 root 密碼時在那邊輸入。這個視窗只顯示步驟摘要（prepare-and-reinstall.log）。"
-$lblHint.Location = New-Object System.Drawing.Point(16, 380)
+$lblHint.Location = New-Object System.Drawing.Point(16, 408)
 $lblHint.Size = New-Object System.Drawing.Size(620, 36)
 $form.Controls.Add($lblHint)
 
@@ -204,7 +223,7 @@ $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = "Vertical"
 $txtLog.Font = New-Object System.Drawing.Font("Consolas", 9)
-$txtLog.Location = New-Object System.Drawing.Point(16, 420)
+$txtLog.Location = New-Object System.Drawing.Point(16, 448)
 $txtLog.Size = New-Object System.Drawing.Size(620, 130)
 $form.Controls.Add($txtLog)
 
@@ -279,7 +298,9 @@ $btnStart.Add_Click({
     # log markers below, not from the process exiting.
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "cmd.exe"
-    $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole"
+    $winVer = "11"
+    if ($radWin10.Checked) { $winVer = "10" }
+    $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole $winVer"
     $psi.WorkingDirectory = $script:toolsDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $false
@@ -297,10 +318,12 @@ $btnStart.Add_Click({
     $script:logTail = ""
     $btnStart.Enabled = $false
     $numOs.Enabled = $false
+    $radWin11.Enabled = $false
+    $radWin10.Enabled = $false
     $chkPreserve.Enabled = $false
     $chkWhole.Enabled = $false
     $lblStatus.Text = "執行中：黑色命令視窗裡在跑，stage-1 問密碼時在那邊輸入。"
-    $txtLog.AppendText("開始執行：OS $os GB，保留=$preserve，整碟備份=$whole`r`n")
+    $txtLog.AppendText("開始執行：Win$winVer，OS $os GB，保留=$preserve，整碟備份=$whole`r`n")
     $timer.Start()
 })
 

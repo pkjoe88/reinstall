@@ -54,6 +54,11 @@
 #
 # This script is pure ASCII with CRLF endings.
 
+param(
+    [ValidateSet("10", "11")]
+    [string]$WinVer = "11"
+)
+
 $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
 
@@ -73,6 +78,20 @@ $Files = @(
         Required = $true
     }
 )
+
+# Section 69: Windows 10 LTSC 2021 (21H2, build 19044) has no
+# built-in fallback .msu; Catalog only, failure skips the update.
+if ($WinVer -eq "10") {
+    $CatalogQuery = "Cumulative Update for Windows 10 Version 21H2 for x64-based Systems"
+    $CatalogVersionTag = "version 21H2"
+    $CatalogBuildPrefix = "19044"
+    $MsuPrefix = "windows10.0"
+} else {
+    $CatalogQuery = "Cumulative Update for Windows 11 Version 24H2 for x64-based Systems"
+    $CatalogVersionTag = "version 24H2"
+    $CatalogBuildPrefix = "26100"
+    $MsuPrefix = "windows11.0"
+}
 
 function Write-Log {
     param([string]$Message)
@@ -261,9 +280,9 @@ function Get-LatestCatalogUpdate {
     # site's behaviour, not a guarantee).
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-        $query = "Cumulative Update for Windows 11 Version 24H2 for x64-based Systems"
+        $query = $CatalogQuery
         $url = "https://www.catalog.update.microsoft.com/Search.aspx?q=" + [Uri]::EscapeDataString($query)
-        Write-Log "[catalog] Checking Microsoft Update Catalog for a newer 24H2 x64 cumulative update..."
+        Write-Log ("[catalog] Checking Microsoft Update Catalog for a newer Win{0} x64 cumulative update..." -f $WinVer)
         $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
         $html = [string]$resp.Content
         $rowPattern = "id='([0-9a-fA-F-]{36})_link'[^>]*>\s*([^<]+?)\s*</a>"
@@ -271,10 +290,10 @@ function Get-LatestCatalogUpdate {
         foreach ($m in [regex]::Matches($html, $rowPattern)) {
             $title = ($m.Groups[2].Value -replace "\s+", " ").Trim()
             if ($title -notmatch "Cumulative Update") { continue }
-            if ($title -notmatch "version 24H2") { continue }
+            if ($title -notmatch $CatalogVersionTag) { continue }
             if ($title -notmatch "x64-based Systems") { continue }
             if ($title -match "Preview|Hotpatch") { continue }
-            $km = [regex]::Match($title, "\(KB(\d+)\)\s*\(26100\.(\d+)\)")
+            $km = [regex]::Match($title, ("\(KB(\d+)\)\s*\(" + $CatalogBuildPrefix + "\.(\d+)\)"))
             if (-not $km.Success) { continue }
             $kb = [int]$km.Groups[1].Value
             $build = [int]$km.Groups[2].Value
@@ -286,8 +305,8 @@ function Get-LatestCatalogUpdate {
             Write-Log "[catalog] No matching cumulative update row found; using built-in KB5132061."
             return $null
         }
-        Write-Log ("[catalog] Latest in Catalog: KB{0} (26100.{1}); built-in is KB{2} (26100.{3})." -f $best.Kb, $best.Build, $BuiltinKb, $BuiltinBuild)
-        if ($best.Build -le $BuiltinBuild) {
+        Write-Log ("[catalog] Latest in Catalog: KB{0} ({1}.{2})." -f $best.Kb, $CatalogBuildPrefix, $best.Build)
+        if (($WinVer -eq "11") -and ($best.Build -le $BuiltinBuild)) {
             Write-Log "[catalog] Nothing newer than the built-in update; using built-in KB5132061."
             return $null
         }
@@ -346,9 +365,9 @@ function Find-CachedTargetUpdate {
     # is not thrown away for the older built-in download.
     $bestKb = $BuiltinKb
     $bestName = $null
-    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter "windows11.0-kb*-x64_*.msu" -File -ErrorAction SilentlyContinue)
+    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter ($MsuPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
     foreach ($f in $existing) {
-        if ($f.Name -notmatch "^windows11\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$") { continue }
+        if ($f.Name -notmatch ("^" + [regex]::Escape($MsuPrefix) + "-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$")) { continue }
         $kb = [int]$Matches[1]
         if ($kb -le $bestKb) { continue }
         $sha1 = $Matches[2].ToUpperInvariant()
@@ -379,7 +398,7 @@ function Remove-StaleTargetMsus {
     # still be needed even when the dialog did not list it).
     $keep = @{}
     foreach ($e in $KeepEntries) { $keep[$e.Name] = $true }
-    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter "windows11.0-kb*-x64_*.msu" -File -ErrorAction SilentlyContinue)
+    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter ($MsuPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
     foreach ($f in $existing) {
         if ($keep.ContainsKey($f.Name)) { continue }
         if ($f.Name -match "^windows11\.0-kb5043080-x64_") { continue }
@@ -426,7 +445,7 @@ if ($null -ne $catalogUpdate) {
             # Section 38: remove stale targets only now that the new
             # set is complete, so a failed download keeps the cache.
             Remove-StaleTargetMsus -UpdatesDir $updatesDir -KeepEntries $catalogEntries
-            $downloadedLabel = ("KB{0} (26100.{1})" -f $catalogUpdate.Kb, $catalogUpdate.Build)
+            $downloadedLabel = ("KB{0} ({1}.{2})" -f $catalogUpdate.Kb, $CatalogBuildPrefix, $catalogUpdate.Build)
         } else {
             Write-Log ("[catalog] KB{0} download incomplete; falling back to built-in KB5132061." -f $catalogUpdate.Kb)
         }
@@ -443,6 +462,10 @@ if ($null -eq $downloadedLabel) {
     }
 }
 
+if (($null -eq $downloadedLabel) -and ($WinVer -eq "10")) {
+    Write-Log "[catalog] No Win10 update downloaded; first-boot will skip the update stage and Windows Update can catch up after install."
+    exit 0
+}
 if ($null -eq $downloadedLabel) {
     $failedRequired = @()
     foreach ($entry in $Files) {

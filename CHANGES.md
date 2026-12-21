@@ -749,3 +749,12 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - §67 自動縮 OS 大小被阿達否決：140 不是固定的，選幾 GB 就要幾 GB。
 - 修法：既有 DATA 起始太早時，把快取（cache、fod、updates、line-notify.json、intel-nic-driver.zip）先複製到 C:\prepare-data-stash，刪 DATA、在正確起始重建、還原快取。不縮 OS、不重下載、不重跑。preserve 模式仍不刪 DATA，照舊報錯。
 - kit 需重建（build-data-partition、prepare bat 在 kit 內）。
+
+## §69 安裝版本選擇 Win10/Win11（2026-12-21）
+
+- 阿達要求加功能：安裝 WIN10 或 WIN11。拍板 Win10 用 LTSC 2021 繁中、轉 IoTEnterpriseS（與 Win11 LTSC 2024 同路線）。
+- GUI 加版本單選（Win11 LTSC 2024 預設 / Win10 LTSC 2021），第 4 個參數傳給 prepare bat；bat 依版本換 ISO 檔名與映像名（Win10: zh-tw_windows_10_enterprise_ltsc_2021_x64_dvd_80dba877.iso、Windows 10 Enterprise LTSC 2021，5,034,770,432 bytes）。
+- download-updates 加 -WinVer：Win10 查 Catalog 21H2/19044、msu 前綴 windows10.0，無內建備援、抓不到就跳過更新不擋重灌；first-boot UPD 認 windows10/11 兩種 msu。
+- trans.sh ISO 快取分版：Win11 cache/windows.iso（size+SHA）、Win10 cache/windows10.iso（size 驗證，SHA 未釘），互不污染。
+- EDITION 轉版金鑰兩版相同（IoT LTSC GVLK），first-boot 不用改金鑰。
+- 未真機驗：Win10 ISO 內映像實際名稱依官方結構推定，trans.sh §59 備援（挑唯一非 N、非 IoT Enterprise+LTSC）兜底；GUI EXE 需重編簽名。

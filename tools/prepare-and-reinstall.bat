@@ -54,8 +54,18 @@ setlocal
 cd /d "%~dp0"
 
 REM --- configuration ---
-set "ISO_FILENAME=zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso"
-set "IMAGE_NAME=Windows 11 Enterprise LTSC 2024"
+REM Section 69: 4th argument selects Windows version: 11 (default,
+REM LTSC 2024) or 10 (LTSC 2021). Both zh-TW Enterprise, converted
+REM to IoTEnterpriseS in first-boot.
+set "WINVER=%~4"
+if not "%WINVER%"=="10" set "WINVER=11"
+if "%WINVER%"=="10" (
+    set "ISO_FILENAME=zh-tw_windows_10_enterprise_ltsc_2021_x64_dvd_80dba877.iso"
+    set "IMAGE_NAME=Windows 10 Enterprise LTSC 2021"
+) else (
+    set "ISO_FILENAME=zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso"
+    set "IMAGE_NAME=Windows 11 Enterprise LTSC 2024"
+)
 set "TOOLS_DIR=%~dp0"
 set "REINSTALL_BAT=%~dp0..\reinstall.bat"
 set "LOG_FILE=%~dp0prepare-and-reinstall.log"
@@ -193,7 +203,7 @@ call :log "[2/5] NIC driver backup done."
 
 REM --- Step 3: download .msu ---
 call :log "[3/5] Downloading cumulative update into DATA updates folder..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1" -WinVer %WINVER%
 if errorlevel 1 goto :fail_msu
 call :log "[3/5] Cumulative update is ready."
 
@@ -222,7 +232,7 @@ call :log "[4c/5] LINE setup step done."
 REM --- Step 5: generate a fresh ISO link ---
 call :log "[5/5] Generating a fresh ISO download link..."
 if exist "%ISO_URL_FILE%" del /q "%ISO_URL_FILE%" >nul 2>&1
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%get-iso-link.ps1" -OutFile "%ISO_URL_FILE%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%get-iso-link.ps1" -IsoFileName "%ISO_FILENAME%" -OutFile "%ISO_URL_FILE%"
 if errorlevel 1 goto :fail_iso
 if not exist "%ISO_URL_FILE%" goto :fail_iso
 set "ISO_URL="

@@ -7158,8 +7158,13 @@ install_windows() {
     # falls back to the plain download below and never blocks the
     # install. The cache file is never deleted here: a bad cache is
     # overwritten after a fresh download verifies.
+    # Section 69: two known ISOs (Win11 LTSC 2024 / Win10 LTSC 2021
+    # zh-TW). Cache file is per-version so they never poison each
+    # other. Win10 SHA-256 not pinned yet: size-only check.
     iso_cache_size=5268121600
     iso_cache_sha256=3140708fad44a3dda089ec0dfa7a4fd8d0e70d63e31e1bc483404aeb8cab730c
+    iso_cache_file=windows.iso
+    iso10_cache_size=5034770432
     iso_path=/os/windows.iso
     data_cache_dir=
     data_dev_cache=$(find_data_part_dev)
@@ -7173,7 +7178,21 @@ install_windows() {
         fi
     fi
     iso_cache_hit=false
-    if [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
+    if [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows10.iso" ]; then
+        cache_size=$(stat -c %s "$data_cache_dir/windows10.iso" 2>/dev/null || echo 0)
+        if [ "$cache_size" = "$iso10_cache_size" ]; then
+            # Only use it when the requested ISO is the Win10 one:
+            # the download URL size check below would fail otherwise,
+            # so verify against the URL size when available.
+            if iso_file_matches_url_size "$data_cache_dir/windows10.iso" "$iso"; then
+                iso_cache_hit=true
+                iso_path="$data_cache_dir/windows10.iso"
+                iso_cache_file=windows10.iso
+                info "Win10 ISO cache hit (size OK), skip download"
+            fi
+        fi
+    fi
+    if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
         cache_size=$(stat -c %s "$data_cache_dir/windows.iso" 2>/dev/null || echo 0)
         if [ "$cache_size" = "$iso_cache_size" ]; then
             info "Found cached windows.iso on REINSTALL-DATA, verifying SHA-256..."
@@ -7205,7 +7224,13 @@ install_windows() {
     # SHA-256), so a different ISO never poisons the cache.
     if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f /os/windows.iso ]; then
         dl_size=$(stat -c %s /os/windows.iso 2>/dev/null || echo 0)
-        if [ "$dl_size" = "$iso_cache_size" ]; then
+        if [ "$dl_size" = "$iso10_cache_size" ]; then
+            mkdir -p "$data_cache_dir" &&
+                cp /os/windows.iso "$data_cache_dir/windows10.iso.tmp" &&
+                mv "$data_cache_dir/windows10.iso.tmp" "$data_cache_dir/windows10.iso" &&
+                info "Win10 ISO cached to REINSTALL-DATA cache/windows10.iso" ||
+                warn "Could not cache Win10 ISO (continuing)"
+        elif [ "$dl_size" = "$iso_cache_size" ]; then
             dl_sha=$(sha256sum /os/windows.iso 2>/dev/null | cut -d' ' -f1)
             if [ "$dl_sha" = "$iso_cache_sha256" ]; then
                 mkdir -p "$data_cache_dir" &&

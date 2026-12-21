@@ -83,7 +83,7 @@ $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
 $FodDirName = "fod"
 $LangPackCabName = "Microsoft-Windows-Client-Language-Pack_x64_zh-tw.cab"
-$MsuPattern = "windows11.0-kb*-x64_*.msu"
+$MsuPattern = "windows*.0-kb*-x64_*.msu"
 $CheckpointKb = 5043080
 $Stages = @("LANG", "FOD", "UPD1", "UPD2", "DRIVER", "EDITION", "DONE")
 $MaxAttempts = 3
@@ -408,7 +408,7 @@ function Get-UpdateMsus {
     $files = @(Get-ChildItem -Path $dir -Filter $MsuPattern -File -ErrorAction SilentlyContinue)
     $result = @()
     foreach ($f in $files) {
-        $m = [regex]::Match($f.Name, "^windows11\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$")
+        $m = [regex]::Match($f.Name, "^windows1[01]\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$")
         if (-not $m.Success) {
             Write-Log ("  Ignoring {0}: name does not carry a KB number and SHA1." -f $f.Name)
             continue
