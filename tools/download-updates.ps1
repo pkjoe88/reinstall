@@ -348,6 +348,12 @@ function Get-CatalogDownloadEntries {
         }
         if ($entries.Count -eq 0) {
             Write-Log ("[catalog] Download dialog for KB{0} listed no .msu links; using built-in KB5132061." -f $Update.Kb)
+            $dbgIdx = $html.IndexOf(".msu")
+            Write-Log ("[catalog] dialog html length {0}, first .msu at {1}" -f $html.Length, $dbgIdx)
+            if ($dbgIdx -ge 0) {
+                $dbgStart = [Math]::Max(0, $dbgIdx - 200)
+                Write-Log ("[catalog] snippet: {0}" -f $html.Substring($dbgStart, [Math]::Min(320, $html.Length - $dbgStart)))
+            }
             return $null
         }
         foreach ($e in $entries) {

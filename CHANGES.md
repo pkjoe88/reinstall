@@ -769,3 +769,7 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 
 - §69 的 linkPattern 替換沒套上（字串不匹配、靜默失敗），仍寫死 windows11.0，Win10 dialog 有連結也比對不到。阿達真機跑出「listed no .msu links」。
 - 修法：linkPattern 用 $MsuPrefix 組。kit 需重建。
+
+## §72 dialog 無連結時印診斷（2026-12-21）
+
+- §71 修完真機仍 listed no .msu links。加診斷輸出：dialog html 長度、第一個 .msu 位置與前後片段，下次跑直接看得到差異。
