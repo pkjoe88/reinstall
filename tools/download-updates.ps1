@@ -292,12 +292,16 @@ function Get-LatestCatalogUpdate {
             if ($title -notmatch "Cumulative Update") { continue }
             if ($title -notmatch $CatalogVersionTag) { continue }
             if ($title -notmatch "x64-based Systems") { continue }
-            if ($title -match "Preview|Hotpatch") { continue }
-            $km = [regex]::Match($title, ("\(KB(\d+)\)\s*\(" + $CatalogBuildPrefix + "\.(\d+)\)"))
+            if ($title -match "Preview|Hotpatch|Dynamic") { continue }
+            # Win11 titles carry "(26100.x)"; Win10 titles do not
+            # carry a build (verified live 2026-12-21), so build is
+            # optional and KB number is the sort key fallback.
+            $km = [regex]::Match($title, ("\(KB(\d+)\)(?:\s*\(" + $CatalogBuildPrefix + "\.(\d+)\))?"))
             if (-not $km.Success) { continue }
             $kb = [int]$km.Groups[1].Value
-            $build = [int]$km.Groups[2].Value
-            if (($null -eq $best) -or ($build -gt $best.Build)) {
+            $build = 0
+            if ($km.Groups[2].Success) { $build = [int]$km.Groups[2].Value }
+            if (($null -eq $best) -or ($build -gt $best.Build) -or (($build -eq $best.Build) -and ($kb -gt $best.Kb))) {
                 $best = @{ Kb = $kb; Build = $build; UpdateId = $m.Groups[1].Value }
             }
         }

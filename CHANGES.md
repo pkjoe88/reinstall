@@ -758,3 +758,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - trans.sh ISO 快取分版：Win11 cache/windows.iso（size+SHA）、Win10 cache/windows10.iso（size 驗證，SHA 未釘），互不污染。
 - EDITION 轉版金鑰兩版相同（IoT LTSC GVLK），first-boot 不用改金鑰。
 - 未真機驗：Win10 ISO 內映像實際名稱依官方結構推定，trans.sh §59 備援（挑唯一非 N、非 IoT Enterprise+LTSC）兜底；GUI EXE 需重編簽名。
+
+## §70 Win10 Catalog 標題無 build 號（2026-12-21）
+
+- 阿達追問 Win10 更新有沒有改到。實查 Catalog：Win10 21H2 標題只有 (KBxxxx)，不像 Win11 有 (26100.x)，§69 的正則要求 build 會全部不匹配、更新被跳過。
+- 修法：build 改可選，無 build 時用 KB 號排序；排除 Dynamic Cumulative。實查當下最新 KB5143583（2026-12）。
+- kit 需重建（download-updates 在 kit 內）。
