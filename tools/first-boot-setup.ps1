@@ -414,18 +414,27 @@ function Get-UpdateMsus {
     $files = @(Get-ChildItem -Path $dir -Filter $MsuPattern -File -ErrorAction SilentlyContinue)
     $result = @()
     foreach ($f in $files) {
-        $m = [regex]::Match($f.Name, "^windows1[01]\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$")
+        $m = [regex]::Match($f.Name, "^windows(1[01])\.0-kb(\d+)-x64_([0-9a-fA-F]{40})\.msu$")
         if (-not $m.Success) {
             Write-Log ("  Ignoring {0}: name does not carry a KB number and SHA1." -f $f.Name)
             continue
         }
-        $kb = [int]$m.Groups[1].Value
+        # Section 79: never offer the other version's packages.
+        # DATA holds one version set, but a stale set from a
+        # previous version choice must not reach wusa.
+        $cvBuild = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue).CurrentBuild
+        $wantPrefix = if ([string]$cvBuild -eq "19044") { "10" } else { "11" }
+        if ($m.Groups[1].Value -ne $wantPrefix) {
+            Write-Log ("  Ignoring {0}: windows{1}.0 package on build {2}." -f $f.Name, $m.Groups[1].Value, $cvBuild)
+            continue
+        }
+        $kb = [int]$m.Groups[2].Value
         if ($CheckpointOnly -and ($kb -notin $CheckpointKbs)) { continue }
         if ((-not $CheckpointOnly) -and ($kb -in $CheckpointKbs)) { continue }
         Write-Log ("  Found {0} ({1} bytes)." -f $f.FullName, $f.Length)
         $hash = (Get-FileHash -Algorithm SHA1 -Path $f.FullName).Hash
-        if ($hash -ne $m.Groups[2].Value.ToUpperInvariant()) {
-            Write-Log ("  WARNING: SHA1 mismatch for {0}. Expected {1}, got {2}. Skipping this update." -f $f.Name, $m.Groups[2].Value.ToUpperInvariant(), $hash)
+        if ($hash -ne $m.Groups[3].Value.ToUpperInvariant()) {
+            Write-Log ("  WARNING: SHA1 mismatch for {0}. Expected {1}, got {2}. Skipping this update." -f $f.Name, $m.Groups[3].Value.ToUpperInvariant(), $hash)
             continue
         }
         Write-Log "  SHA1 verified."

@@ -123,22 +123,26 @@ try {
     if (-not $isGpt) { $baseMiB = 1 }
     $osMiB = $OsSizeGb * 1024
     $dataStartMiB = $baseMiB + $osMiB + $InstallerMiB
-    # Section 77: DATA fixed 10 GB at disk end; middle space
-    # becomes D: MYDATA after install (not preserved).
-    $dataTargetStartMiB = $diskTotalMiB - 10240
+    # Section 77/79: DATA fixed 15 GB at disk end; middle space
+    # becomes D: MYDATA after install (not preserved). 10 GB was
+    # sized on a wrong estimate (Win11 update ~1 GB); the real
+    # Win11 .msu is 4.4 GiB and the ISO cache 4.9 GiB, so one
+    # Win11 cache set alone needs over 9.3 GiB before fod/driver/
+    # MAS. 15 GB holds one version set with margin.
+    $dataTargetStartMiB = $diskTotalMiB - 15360
     Write-Host ("      System disk: number {0}, {1}, {2} MiB total." -f $disk.Number, $disk.PartitionStyle, $diskTotalMiB)
     Write-Host ("      OS size: {0} GB ({1} MiB). DATA must start at or after {2} MiB." -f $OsSizeGb, $osMiB, $dataStartMiB)
 
     if (($dataStartMiB + $DataMinMiB) -gt $diskTotalMiB) {
         Fail ("Disk too small: {0} MiB total, need {1} MiB for EFI/MSR + OS {2} GB + installer + DATA (min 1 GB). Choose a smaller OS size." -f $diskTotalMiB, ($dataStartMiB + $DataMinMiB), $OsSizeGb)
     }
-    # Section 78: DATA is fixed at the disk tail (10 GB), so OS +
+    # Section 78/79: DATA is fixed at the disk tail (15 GB), so OS +
     # installer must end at or before the DATA target start; the
     # old check only required 1 GB after the installer and let an
     # oversized OS through to fail in trans.sh after reboot.
     if ($dataStartMiB -gt $dataTargetStartMiB) {
         $maxOsGb = [math]::Floor(($dataTargetStartMiB - $baseMiB - $InstallerMiB) / 1024)
-        Fail ("OS size {0} GB is too large for this disk: OS + installer would overlap the 10 GB REINSTALL-DATA at the disk tail. Maximum OS size here is {1} GB (leaving no MYDATA space). Choose a smaller OS size." -f $OsSizeGb, $maxOsGb)
+        Fail ("OS size {0} GB is too large for this disk: OS + installer would overlap the 15 GB REINSTALL-DATA at the disk tail. Maximum OS size here is {1} GB (leaving no MYDATA space). Choose a smaller OS size." -f $OsSizeGb, $maxOsGb)
     }
 
     Write-Host "[3/6] Checking for an existing REINSTALL-DATA partition..."
@@ -194,17 +198,17 @@ try {
                     Write-Host ("      Stashed {0}" -f $item)
                 }
             }
-            # Section 78: the rebuilt DATA is only 10 GB; if the
+            # Section 78/79: the rebuilt DATA is only 15 GB; if the
             # stash (e.g. both Win10 and Win11 ISO caches) cannot
             # fit, stop before deleting DATA instead of failing
             # halfway through the restore.
             $stashBytes = (Get-ChildItem $stashDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
-            if ([long]$stashBytes -gt 9GB) {
-                Fail ("Stashed caches are {0} MiB and will not fit the fixed 10 GB REINSTALL-DATA. DATA was not deleted; caches are also stashed in C:\prepare-data-stash. Keep only one version cache on DATA and re-run." -f (Get-MiB ([long]$stashBytes)))
+            if ([long]$stashBytes -gt 14GB) {
+                Fail ("Stashed caches are {0} MiB and will not fit the fixed 15 GB REINSTALL-DATA. DATA was not deleted; caches are also stashed in C:\prepare-data-stash. Keep only one version cache on DATA and re-run." -f (Get-MiB ([long]$stashBytes)))
             }
             Remove-Partition -DriveLetter $dataVol.DriveLetter -Confirm:$false -ErrorAction Stop
             $offsetBytes = [long]$dataTargetStartMiB * 1MB
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 10GB -AssignDriveLetter -ErrorAction Stop
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 15GB -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {
@@ -237,8 +241,8 @@ try {
         }
         $freeMiB = Get-MiB ([long]$dataVol.SizeRemaining)
         Write-Host ("  Free space on DATA: {0} MiB." -f $freeMiB)
-        if ($freeMiB -lt 10240) {
-            Write-Host "  WARNING: less than 10 GiB free; the ISO + update caches may not fit. Caching is best-effort and never blocks the install."
+        if ($freeMiB -lt 5120) {
+            Write-Host "  WARNING: less than 5 GiB free; the ISO + update caches may not fit. Caching is best-effort and never blocks the install."
         }
         exit 0
     }
@@ -319,12 +323,12 @@ try {
                 if ($rpEndMiB -gt $freeStartMiB) { $freeStartMiB = $rpEndMiB }
             }
             $dataSizeMiB = $diskTotalMiB - $freeStartMiB
-            if ($dataSizeMiB -lt $DataMinMiB) {
+            if ($dataSizeMiB -lt 15360) {
                 Fail ("Not enough space left for DATA: only {0} MiB from {1} MiB to the end of the disk (minimum 1 GB). Choose a smaller OS size." -f $dataSizeMiB, $freeStartMiB)
             }
             Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $freeStartMiB, $dataSizeMiB)
             $offsetBytes = [long]$freeStartMiB * 1MB
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 10GB -AssignDriveLetter -ErrorAction Stop
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 15GB -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {

@@ -812,3 +812,11 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - build-data 空間檢查仍是舊假設（installer 後留 1GB 就過）：OS 選太大會通過 prepare、重開後才在 trans.sh 撞 DATA。修法：OS+installer 結束位置不得超過碟尾 10GB DATA 起始，超了直接報這顆碟 OS 上限 GB 數。
 - DATA 重建 stash 加大小守門：快取超過 9GB（例如兩版 ISO 都留著）時在刪 DATA 前停下，不在還原一半才失敗。
 - kit 需重建（build-data 在 kit 內；first-boot 安裝時抓 fork）。未真機驗。
+
+## §79 DATA 改 15GB＋換版清舊更新（2026-12-21 草稿，未推）
+
+- 10GB 是照錯誤估計定的（Win11 更新約 1GB）：實際 Win11 .msu 4,730,812,571 bytes（4.4 GiB）、ISO 快取 5,268,121,600 bytes（4.9 GiB），一版 Win11 快取就 9.3 GiB 起跳，還沒算 fod／驅動／MAS。明天若測 Win11，DATA 重建成 10GB 後裡面是 Win10 快取約 7GB、剩約 2.5GB，下載 Win11 .msu 那步就會爆、prepare 直接停。
+- build-data：DATA 固定改碟尾 15GB（target start、-Size、stash 守門 14GB、§63 路徑空間檢查同步）。
+- download-updates：Remove-StaleTargetMsus 改清另一版本的 .msu（只留本版 checkpoint），換版不留舊套佔空間。
+- first-boot：Get-UpdateMsus 依 CurrentBuild 只收本版 windows10.0／windows11.0 套件，舊套殘留也不進 wusa。
+- kit 需重建（build-data＋download-updates 在 kit 內；first-boot 安裝時抓 fork）。括號平衡、CRLF、BOM 驗過，未真機驗。

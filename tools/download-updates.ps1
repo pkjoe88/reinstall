@@ -442,15 +442,21 @@ function Remove-StaleTargetMsus {
     param([string]$UpdatesDir, [object[]]$KeepEntries)
     # Remove target .msu files from a previous month so first-boot
     # never sees two different targets. Only the generic
-    # windows11.0-kb*-x64_*.msu shape is touched, files in the new
-    # set are kept, and checkpoint files are kept (they may
-    # still be needed even when the dialog did not list it).
+    # windows1x.0-kb*-x64_*.msu shape is touched, files in the new
+    # set are kept, and this version's checkpoint file is kept
+    # (it may still be needed even when the dialog did not list
+    # it). Section 79: the OTHER version's .msu files are removed
+    # too -- DATA is 15 GB and holds one version set; leaving the
+    # Win10 set in place while downloading the 4.4 GiB Win11 .msu
+    # (or vice versa) overflows DATA and first-boot would try to
+    # install the wrong version's packages.
     $keep = @{}
     foreach ($e in $KeepEntries) { $keep[$e.Name] = $true }
-    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter ($MsuPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
+    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter "windows1*.0-kb*-x64_*.msu" -File -ErrorAction SilentlyContinue)
+    $keepCheckpoint = if ($WinVer -eq "10") { "5062554" } else { "5043080" }
     foreach ($f in $existing) {
         if ($keep.ContainsKey($f.Name)) { continue }
-        if ($f.Name -match "^windows1[01]\.0-kb(5043080|5062554)-x64_") { continue }
+        if ($f.Name -match ("^" + [regex]::Escape($MsuPrefix) + "-kb" + $keepCheckpoint + "-x64_")) { continue }
         Write-Log ("[catalog] Removing stale update file {0}." -f $f.Name)
         Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
     }
