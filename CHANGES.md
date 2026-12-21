@@ -743,3 +743,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - DATA 用 140GB 布局建好後改選 150GB，prepare 第 1 步直接失敗要用戶重跑改數字，反覆操作。阿達明訂不要反覆做無意義的操作。
 - 修法：既有 DATA 起始太早時不失敗，算出塞得下的最大 OS GB 數，寫 override 檔給 prepare bat 接手，整輪用縮小後的 OS 大小跑完，快取不動。標記認回分支同理。
 - kit 需重建（build-data-partition、prepare bat 在 kit 內）。
+
+## §68 OS 大小照用戶選的，DATA 重建不縮水（2026-12-21）
+
+- §67 自動縮 OS 大小被阿達否決：140 不是固定的，選幾 GB 就要幾 GB。
+- 修法：既有 DATA 起始太早時，把快取（cache、fod、updates、line-notify.json、intel-nic-driver.zip）先複製到 C:\prepare-data-stash，刪 DATA、在正確起始重建、還原快取。不縮 OS、不重下載、不重跑。preserve 模式仍不刪 DATA，照舊報錯。
+- kit 需重建（build-data-partition、prepare bat 在 kit 內）。

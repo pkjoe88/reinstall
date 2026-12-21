@@ -148,17 +148,44 @@ try {
             Fail ("REINSTALL-DATA ({0}:) is not the last partition on the disk. The reinstall refuses a disk where DATA is not last. Delete it or move it to the end first." -f $dataVol.DriveLetter)
         }
         if ($dataStart -lt $dataStartMiB) {
-            # Section 67: DATA was built for a smaller OS size.
-            # Instead of failing and making the user re-run with a
-            # different size, cap the OS size to what fits before
-            # DATA and hand it back to prepare-and-reinstall.bat
-            # through an override file. Caches stay untouched.
-            $maxOsGb = [math]::Floor(($dataStart - $baseMiB - $InstallerMiB) / 1024)
-            if ($maxOsGb -lt 40) {
-                Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, too early even for the minimum OS size. Delete DATA and let this script rebuild it." -f $dataVol.DriveLetter, $dataStart)
+            # Section 68: DATA was built for a smaller OS size and
+            # the chosen OS size is not negotiable (140 is not a
+            # fixed value). Rebuild DATA at the right start instead
+            # of failing or capping: stash the caches on C:, delete
+            # DATA, recreate it at $dataStartMiB, restore the stash.
+            # No re-download, no re-run with a different number.
+            if ($PreserveLast) {
+                Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, but OS {2} GB + installer needs it to start at or after {3} MiB, and preserve mode never deletes DATA. Choose a smaller OS size." -f $dataVol.DriveLetter, $dataStart, $OsSizeGb, $dataStartMiB)
             }
-            Write-Host ("      NOTE: DATA starts at {0} MiB, so OS {1} GB does not fit before it. Capping OS size to {2} GB for this run." -f $dataStart, $OsSizeGb, $maxOsGb)
-            Set-Content -Path (Join-Path $env:TEMP "prepare-os-size-override.txt") -Value $maxOsGb -Encoding ascii
+            $stashDir = "C:\prepare-data-stash"
+            $dataRootOld = ("{0}:\" -f $dataVol.DriveLetter)
+            Write-Host ("      DATA starts at {0} MiB, too early for OS {1} GB. Rebuilding DATA at {2} MiB, caches stashed on C: first..." -f $dataStart, $OsSizeGb, $dataStartMiB)
+            if (Test-Path $stashDir) { Remove-Item $stashDir -Recurse -Force -ErrorAction Stop }
+            New-Item -ItemType Directory -Force -Path $stashDir | Out-Null
+            foreach ($item in @("cache", "fod", "updates", "line-notify.json", "intel-nic-driver.zip")) {
+                $srcPath = Join-Path $dataRootOld $item
+                if (Test-Path $srcPath) {
+                    Copy-Item $srcPath -Destination $stashDir -Recurse -Force -ErrorAction Stop
+                    Write-Host ("      Stashed {0}" -f $item)
+                }
+            }
+            Remove-Partition -DriveLetter $dataVol.DriveLetter -Confirm:$false -ErrorAction Stop
+            $offsetBytes = [long]$dataStartMiB * 1MB
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+            $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
+            $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+            if ($null -eq $checkVol) {
+                Fail "DATA was rebuilt but no volume with label REINSTALL-DATA and a drive letter was found afterwards. Caches are stashed in C:\prepare-data-stash."
+            }
+            $newRoot = ("{0}:\" -f $checkVol.DriveLetter)
+            foreach ($item in Get-ChildItem $stashDir -Force) {
+                Copy-Item $item.FullName -Destination $newRoot -Recurse -Force -ErrorAction Stop
+            }
+            Remove-Item $stashDir -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host ""
+            Write-Host "DONE. REINSTALL-DATA rebuilt at the right start, caches restored:"
+            Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2}." -f $checkVol.DriveLetter, $dataStartMiB, $disk.Number)
+            exit 0
         }
         Write-Host ""
         Write-Host "DONE. REINSTALL-DATA already exists and is valid (reused, not formatted):"
@@ -216,12 +243,11 @@ try {
                 Fail ("Relabelling {0}: as REINSTALL-DATA did not take effect." -f $last.DriveLetter)
             }
             if ($lastStartMiB -lt $dataStartMiB) {
-                $maxOsGb = [math]::Floor(($lastStartMiB - $baseMiB - $InstallerMiB) / 1024)
-                if ($maxOsGb -lt 40) {
-                    Fail ("REINSTALL-DATA ({0}:) starts at {1} MiB, too early even for the minimum OS size. Delete DATA and let this script rebuild it." -f $last.DriveLetter, $lastStartMiB)
-                }
-                Write-Host ("      NOTE: DATA starts at {0} MiB, so OS {1} GB does not fit before it. Capping OS size to {2} GB for this run." -f $lastStartMiB, $OsSizeGb, $maxOsGb)
-                Set-Content -Path (Join-Path $env:TEMP "prepare-os-size-override.txt") -Value $maxOsGb -Encoding ascii
+                # Label is fixed now; the existing-DATA path above
+                # rebuilds DATA at the right start on the next run.
+                # To keep this a single run, fall through is not
+                # possible here, so stop with the exact reason.
+                Fail ("REINSTALL-DATA ({0}:) was recognised by its markers and relabelled, but starts at {1} MiB, too early for OS {2} GB. Run prepare again; DATA will be rebuilt at the right start with caches stashed." -f $last.DriveLetter, $lastStartMiB, $OsSizeGb)
             }
             Write-Host ""
             Write-Host "DONE. REINSTALL-DATA already exists and is valid (relabelled by markers, reused, not formatted):"
