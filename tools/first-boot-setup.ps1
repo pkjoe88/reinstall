@@ -491,11 +491,32 @@ function Get-ActivationStatusText {
     }
 }
 
+function Get-EditionText {
+    # Section 73: DONE LINE reports the edition too, so a failed
+    # IoT conversion is visible without opening the log.
+    try {
+        $cur = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
+        if ($cur -match "Current Edition\s*:\s*(\S+)") { return ("Edition: {0}" -f $Matches[1]) }
+        return "Edition: unknown"
+    } catch {
+        return ("Edition: unknown ({0})" -f $_.Exception.Message)
+    }
+}
+
 function Invoke-EditionStage {
     # Section 58: zh-TW ISO is EnterpriseS; convert to
     # IoTEnterpriseS with the published GVLK (edition change only,
     # activation is separate). Best-effort, never blocks DONE.
+    # Section 73: the Windows 10 IoT Enterprise LTSC 2021 key only
+    # works on build 19044.2905 or newer (2023-05 cumulative update
+    # or successor, per Microsoft). On the base 19044.1288 image
+    # the conversion silently stays EnterpriseS, so log that
+    # explicitly instead of a generic warning.
     try {
+        $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
+        if ($null -ne $cv -and [string]$cv.CurrentBuild -eq "19044" -and [int]$cv.UBR -lt 2905) {
+            Write-Log ("[EDITION] WARNING: build 19044.{0} is below 19044.2905; the Win10 IoT LTSC 2021 conversion key will not take effect until a cumulative update is installed and the machine rebooted. Conversion will be attempted anyway." -f $cv.UBR)
+        }
         $cur = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
         if ($cur -match "IoTEnterpriseS") {
             Write-Log "[EDITION] Already IoTEnterpriseS; nothing to do."
@@ -902,7 +923,9 @@ function Invoke-DoneStage {
     try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
     $activationText = Get-ActivationStatusText
     Write-Log ("[ACTIVATION] {0}" -f $activationText)
-    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $activationText) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
+    $editionText = Get-EditionText
+    Write-Log ("[EDITION] {0}" -f $editionText)
+    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. {3}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $editionText, $activationText) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."

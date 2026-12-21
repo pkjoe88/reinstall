@@ -773,3 +773,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 ## §72 dialog 無連結時印診斷（2026-12-21）
 
 - §71 修完真機仍 listed no .msu links。加診斷輸出：dialog html 長度、第一個 .msu 位置與前後片段，下次跑直接看得到差異。
+
+## §73 Win10 轉 IoT 需先有累積更新，DONE 通知加版本（2026-12-21 草稿，未推）
+
+- 2026-12-21 Win10 真機輪：D:\updates 空的（§69/§70 更新下載洞），first-boot 在原始 build 19044.1288 跑 EDITION 轉版，阿達發現沒轉成 IoT。Microsoft 文件：Win10 IoT Enterprise LTSC 2021 的轉版金鑰需要 2023-05 累積更新（19044.2905）或更新版本才生效，原始映像上不會轉。金鑰本身兩版相同沒錯，缺的是更新前置條件。
+- 修法：first-boot EDITION 階段先查 build/UBR，19044 且 UBR<2905 時明確寫 log 說明原因（仍嘗試轉版、不擋 DONE）；DONE LINE 比照 §61 啟用狀態，加上 Edition: 目前版本，轉版失敗不用開 log 就看得到。
+- kit 不用重建（first-boot 安裝時抓 fork）。
