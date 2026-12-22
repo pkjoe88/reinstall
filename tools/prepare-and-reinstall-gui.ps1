@@ -253,14 +253,18 @@ function Update-Estimate {
         $btnStart.Enabled = $true
         return
     }
-    $dataMib = $script:diskMib - 1041 - ($os * 1024) - 5300
-    if ($dataMib -le 0) {
-        $lblEstimate.Text = "OS 太大，DATA 沒空間，請改小一點"
+    # Section 81: Section 77/79 layout - DATA is fixed 15 GB at the
+    # disk tail, the middle remainder becomes D: MYDATA. The old
+    # formula reported MYDATA+DATA combined as the DATA size.
+    $mydataMib = $script:diskMib - 1041 - ($os * 1024) - 5300 - 15360
+    if ($mydataMib -lt 0) {
+        $maxOsGb = [int](($script:diskMib - 1041 - 5300 - 15360) / 1024)
+        $lblEstimate.Text = "OS 太大：放不下 installer 加碟尾固定 15GB DATA，這顆碟 OS 上限約 $maxOsGb GB"
         $lblEstimate.ForeColor = [System.Drawing.Color]::Red
         $btnStart.Enabled = $false
     } else {
-        $dataGb = [int]($dataMib / 1024)
-        $lblEstimate.Text = "預估 DATA 大小：約 $dataGb GB（新建 DATA 時）"
+        $mydataGb = [int]($mydataMib / 1024)
+        $lblEstimate.Text = "預估版面：D MYDATA 約 $mydataGb GB，DATA 固定 15GB 在碟尾，裝完隱藏"
         $lblEstimate.ForeColor = [System.Drawing.Color]::Black
         $btnStart.Enabled = $true
     }
@@ -295,8 +299,8 @@ $btnStart.Add_Click({
     $whole = "N"
     if ($chkPreserve.Checked) { $preserve = "Y" }
     if ($chkWhole.Checked) { $whole = "Y" }
-    if (($script:diskMib -gt 0) -and (($script:diskMib - 1041 - ($os * 1024) - 5300) -le 0)) {
-        [System.Windows.Forms.MessageBox]::Show("OS 太大，DATA 沒空間，請改小一點。", "OS 太大",
+    if (($script:diskMib -gt 0) -and (($script:diskMib - 1041 - ($os * 1024) - 5300 - 15360) -lt 0)) {
+        [System.Windows.Forms.MessageBox]::Show("OS 太大：放不下 installer 加碟尾固定 15GB DATA，請改小一點。", "OS 太大",
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         return
     }
@@ -389,6 +393,9 @@ $timer.Add_Tick({
         }
         $btnStart.Enabled = $true
         $numOs.Enabled = $true
+        $radWin11.Enabled = $true
+        $radWin10.Enabled = $true
+        $chkMbr.Enabled = $true
         $chkPreserve.Enabled = $true
         Update-PreserveNote
         Update-Estimate

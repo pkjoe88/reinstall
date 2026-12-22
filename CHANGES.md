@@ -829,3 +829,11 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - build-data：`-BootMode` 參數；模式與碟的 PartitionStyle 不符直接停（MBR 模式配 GPT 碟、UEFI 模式配 MBR 碟），MBR 碟超過 2 TiB 直接停（DATA 在碟尾會超出 MBR 可定址範圍）。幾何本來就分 GPT base 1041／MBR base 1，不用改。
 - MBR 版面（主分割區上限 4，實際最多 3）：OS（active）→ installer → 未配置（MYDATA 未來位置）→ DATA 碟尾 15GB。first-boot DONE 刪 installer 後在中間建 D: MYDATA、隱藏 DATA，MBR 下同樣是主分割區，不超限。轉 IoT、更新、LINE 都不變。
 - 未真機驗：stage-1 g2ldr 開機、trans.sh MBR 切碟、WinPE setup 在 MBR 的開機寫入（bootmgr/bootsect 由 setup 處理）、first-boot MYDATA 建立。kit 需重建（GUI EXE＋bat＋build-data）。
+
+## §81 Defender 預檢 fail-fast＋版面估計修正（2026-12-22 草稿，未推）
+
+- 2026-12-22 真機：prepare 全步完成、16:38 進 reinstall.bat 後 stage-1 無聲死掉，GUI 與黑窗一起消失，log 只到 [6/6]，開機項沒建。log 開頭有 geoip 警告，Defender 即時保護未關是最可能原因（未證實）。
+- prepare bat 開頭加 Defender 預檢：Get-MpComputerStatus 確認即時保護 ON 就立刻停並說明，什麼都還沒改；OFF 繼續，查不到（UNKNOWN，第三方防毒）不擋。不要跑完 6 分鐘 prepare 才死在 stage-1。
+- 版面估計公式漏改 §77/§79：bat 與 GUI 還用舊公式把 MYDATA+DATA 合計報成 DATA 大小（log 寫 67GB），OS 上限守門也少扣碟尾 15GB。改為報 MYDATA 約多少＋DATA 固定 15GB，OS 太大在 GUI/bat 就擋下並報上限。
+- GUI 順手修：黑窗結束後重新啟用 Win10/Win11 與 MBR 勾選（原本只啟用開始鈕與 OS 大小）。
+- 驗證：CRLF/BOM 沿用原檔、括號平衡、舊公式已清、公式以 223GB 碟 OS150 驗算 MYDATA 約 51GB。未真機驗；推了 GUI 要重編簽名、kit 重建。

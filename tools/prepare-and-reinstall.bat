@@ -111,6 +111,20 @@ REM does not touch Defender; it only warns so the user can turn real-time
 REM protection off first if the geoip download fails.
 if not exist "%~dp0..\geoip" call :log "NOTE: no geoip file found next to reinstall.bat. If reinstall.bat fails downloading geoip, turn off Defender real-time protection and run this script again."
 
+REM --- Section 81: Defender preflight, fail fast ---
+REM 2026-12-22 live run: prepare finished all steps, then stage-1
+REM died silently and both windows vanished, no error anywhere.
+REM The log showed the geoip warning above, so Defender real-time
+REM protection still on is the prime suspect (not proven). Turning
+REM it off is a manual step before
+REM stage-1, so check it here at the start instead of after the
+REM 6-minute prepare. UNKNOWN (no Defender cmdlet, third-party AV)
+REM never blocks; only a confirmed ON stops the run.
+set "DEFENDER_RT=UNKNOWN"
+for /f %%D in ('powershell -NoLogo -NoProfile -NonInteractive -Command "try { if ((Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled) { 'ON' } else { 'OFF' } } catch { 'UNKNOWN' }"') do set "DEFENDER_RT=%%D"
+call :log "Defender real-time protection: %DEFENDER_RT%."
+if "%DEFENDER_RT%"=="ON" goto :fail_defender
+
 REM --- show system disk size before asking (2026-12-11: the old prompt
 REM asked for OS size without showing the disk size or the DATA remainder,
 REM so the user had to decide blind) ---
@@ -137,13 +151,19 @@ if errorlevel 1 goto :bad_os_size
 if %OS_SIZE% LSS 40 goto :bad_os_size
 call :log "OS size: %OS_SIZE% GB"
 if not defined DISK_MIB goto :os_size_ok
-set /a DATA_MIB=DISK_MIB - 1041 - OS_SIZE*1024 - 5300
-if %DATA_MIB% LEQ 0 goto :bad_os_size_data
-set /a DATA_GB=DATA_MIB / 1024
-call :log "Estimated REINSTALL-DATA size if built new: about %DATA_GB% GB."
+REM Section 81: estimate follows the Section 77/79 layout. DATA is
+REM fixed 15 GB at the disk tail; the middle remainder is MYDATA.
+REM The old formula reported MYDATA+DATA combined as the DATA size
+REM (2026-12-22 log said 67 GB) and let an oversized OS through to
+REM fail in build-data-partition instead of here.
+set /a MYDATA_MIB=DISK_MIB - 1041 - OS_SIZE*1024 - 5300 - 15360
+if %MYDATA_MIB% LSS 0 goto :bad_os_size_data
+set /a MYDATA_GB=MYDATA_MIB / 1024
+call :log "Estimated layout: C OS %OS_SIZE% GB, D MYDATA about %MYDATA_GB% GB, REINSTALL-DATA fixed 15 GB at disk tail."
 goto :os_size_ok
 :bad_os_size_data
-call :log "OS size %OS_SIZE% GB leaves no room for REINSTALL-DATA on this disk. Enter a smaller size."
+set /a MAX_OS_GB=(DISK_MIB - 1041 - 5300 - 15360) / 1024
+call :log "OS size %OS_SIZE% GB leaves no room for the installer plus the fixed 15 GB REINSTALL-DATA on this disk. Maximum OS size here is %MAX_OS_GB% GB. Enter a smaller size."
 goto :ask_os_size
 :bad_os_size
 call :log "Invalid OS size. Enter a number, minimum 40."
@@ -273,6 +293,11 @@ exit /b 1
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
 call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-updates.ps1, download-fod.ps1, download-mas.ps1, setup-line-notify.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+exit /b 1
+
+:fail_defender
+call :log "[FAIL] Defender real-time protection is ON. Stage-1 downloads geoip and Cygwin with certutil and dies silently when Defender blocks it."
+call :log "[FAIL] Turn off Defender real-time protection first, then run this script again. Nothing was changed yet."
 exit /b 1
 
 :fail_data
