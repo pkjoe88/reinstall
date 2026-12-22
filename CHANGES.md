@@ -820,3 +820,12 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - download-updates：Remove-StaleTargetMsus 改清另一版本的 .msu（只留本版 checkpoint），換版不留舊套佔空間。
 - first-boot：Get-UpdateMsus 依 CurrentBuild 只收本版 windows10.0／windows11.0 套件，舊套殘留也不進 wusa。
 - kit 需重建（build-data＋download-updates 在 kit 內；first-boot 安裝時抓 fork）。括號平衡、CRLF、BOM 驗過，未真機驗。
+
+## §80 MBR 模式（Legacy BIOS 舊機器，僅 Win10）（2026-12-22 草稿，未推）
+
+- 背景：舊機器只能 Legacy BIOS 開機。Win10 LTSC 2021 本身支援 MBR 安裝；上游 trans.sh/reinstall.sh 本來就有 BIOS 分支（stage-1 i386-pc grub＋g2ldr＋bootsector BCD 項、trans.sh msdos 分割表＋OS boot 旗標、unattend InstallTo PartitionID 1），§80 只補接線與守門，UEFI 路徑不動。
+- GUI：Win10 選項下加「MBR 模式」勾選框，選 Win11 自動取消並停用；第 5 參數傳 MBR/UEFI。EXE 需重編簽名。
+- prepare bat：第 5 參數 BOOTMODE，MBR 且 Win10 才生效（Win11 強制 UEFI）；傳 `-BootMode` 給 build-data、傳 `--force-boot-mode bios` 給 reinstall.bat。
+- build-data：`-BootMode` 參數；模式與碟的 PartitionStyle 不符直接停（MBR 模式配 GPT 碟、UEFI 模式配 MBR 碟），MBR 碟超過 2 TiB 直接停（DATA 在碟尾會超出 MBR 可定址範圍）。幾何本來就分 GPT base 1041／MBR base 1，不用改。
+- MBR 版面（主分割區上限 4，實際最多 3）：OS（active）→ installer → 未配置（MYDATA 未來位置）→ DATA 碟尾 15GB。first-boot DONE 刪 installer 後在中間建 D: MYDATA、隱藏 DATA，MBR 下同樣是主分割區，不超限。轉 IoT、更新、LINE 都不變。
+- 未真機驗：stage-1 g2ldr 開機、trans.sh MBR 切碟、WinPE setup 在 MBR 的開機寫入（bootmgr/bootsect 由 setup 處理）、first-boot MYDATA 建立。kit 需重建（GUI EXE＋bat＋build-data）。

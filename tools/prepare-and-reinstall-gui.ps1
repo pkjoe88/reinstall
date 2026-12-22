@@ -146,6 +146,20 @@ $radWin10.Location = New-Object System.Drawing.Point(360, 124)
 $radWin10.Size = New-Object System.Drawing.Size(200, 24)
 $form.Controls.Add($radWin10)
 
+# Section 80: MBR (Legacy BIOS) mode, Win10 only. Old machines
+# that cannot UEFI-boot install Win10 LTSC on an MBR disk;
+# Win11 stays UEFI/GPT. Checkbox only enables with Win10.
+$chkMbr = New-Object System.Windows.Forms.CheckBox
+$chkMbr.Text = "MBR 模式（Legacy BIOS 舊機器，僅 Win10）"
+$chkMbr.Location = New-Object System.Drawing.Point(360, 148)
+$chkMbr.Size = New-Object System.Drawing.Size(300, 24)
+$chkMbr.Enabled = $false
+$form.Controls.Add($chkMbr)
+$radWin10.Add_CheckedChanged({
+    $chkMbr.Enabled = $radWin10.Checked
+    if (-not $radWin10.Checked) { $chkMbr.Checked = $false }
+})
+
 $lblOs = New-Object System.Windows.Forms.Label
 $lblOs.Text = "OS 大小 (GB)："
 $lblOs.Location = New-Object System.Drawing.Point(16, 156)
@@ -168,7 +182,7 @@ $form.Controls.Add($numOs)
 $lblOsNote = New-Object System.Windows.Forms.Label
 $lblOsNote.Text = "預設 140，最小 40"
 $lblOsNote.Location = New-Object System.Drawing.Point(250, 156)
-$lblOsNote.Size = New-Object System.Drawing.Size(380, 20)
+$lblOsNote.Size = New-Object System.Drawing.Size(100, 20)
 $form.Controls.Add($lblOsNote)
 
 $lblEstimate = New-Object System.Windows.Forms.Label
@@ -300,7 +314,9 @@ $btnStart.Add_Click({
     $psi.FileName = "cmd.exe"
     $winVer = "11"
     if ($radWin10.Checked) { $winVer = "10" }
-    $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole $winVer"
+    $bootMode = "UEFI"
+    if ($chkMbr.Checked) { $bootMode = "MBR" }
+    $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole $winVer $bootMode"
     $psi.WorkingDirectory = $script:toolsDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $false
@@ -320,10 +336,11 @@ $btnStart.Add_Click({
     $numOs.Enabled = $false
     $radWin11.Enabled = $false
     $radWin10.Enabled = $false
+    $chkMbr.Enabled = $false
     $chkPreserve.Enabled = $false
     $chkWhole.Enabled = $false
     $lblStatus.Text = "執行中：黑色命令視窗裡在跑，stage-1 問密碼時在那邊輸入。"
-    $txtLog.AppendText("開始執行：Win$winVer，OS $os GB，保留=$preserve，整碟備份=$whole`r`n")
+    $txtLog.AppendText("開始執行：Win$winVer $bootMode，OS $os GB，保留=$preserve，整碟備份=$whole`r`n")
     $timer.Start()
 })
 

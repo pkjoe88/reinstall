@@ -59,6 +59,15 @@ REM LTSC 2024) or 10 (LTSC 2021). Both zh-TW Enterprise, converted
 REM to IoTEnterpriseS in first-boot.
 set "WINVER=%~4"
 if not "%WINVER%"=="10" set "WINVER=11"
+REM Section 80: 5th argument selects boot mode: UEFI (default) or
+REM MBR (Legacy BIOS, Win10 only). MBR passes --force-boot-mode bios
+REM to reinstall.bat so stage-1 builds the i386-pc grub + bootsector
+REM BCD entry and trans.sh partitions msdos/MBR instead of GPT.
+set "BOOTMODE=%~5"
+if not "%BOOTMODE%"=="MBR" set "BOOTMODE=UEFI"
+if "%BOOTMODE%"=="MBR" if not "%WINVER%"=="10" set "BOOTMODE=UEFI"
+set "FORCE_BOOT_ARG="
+if "%BOOTMODE%"=="MBR" set "FORCE_BOOT_ARG=--force-boot-mode bios"
 if "%WINVER%"=="10" (
     set "ISO_FILENAME=zh-tw_windows_10_enterprise_ltsc_2021_x64_dvd_80dba877.iso"
     set "IMAGE_NAME=Windows 10 Enterprise LTSC 2021"
@@ -162,7 +171,7 @@ set "PRESERVE_FLAG="
 
 REM --- Step 1: build DATA ---
 call :log "[1/5] Building the REINSTALL-DATA partition..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% %PRESERVE_FLAG%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% -BootMode %BOOTMODE% %PRESERVE_FLAG%
 if errorlevel 1 goto :fail_data
 call :log "[1/5] REINSTALL-DATA partition is ready."
 
@@ -251,7 +260,7 @@ timeout /t 10
 
 REM --- Step 6: run reinstall.bat ---
 call :log "[6/6] Starting reinstall.bat..."
-call "%REINSTALL_BAT%" windows --iso "%ISO_URL%" --image-name "%IMAGE_NAME%" --os-size-gb %OS_SIZE%
+call "%REINSTALL_BAT%" windows --iso "%ISO_URL%" --image-name "%IMAGE_NAME%" --os-size-gb %OS_SIZE% %FORCE_BOOT_ARG%
 set "REINSTALL_EXIT=%ERRORLEVEL%"
 call :log "reinstall.bat finished. Exit code: %REINSTALL_EXIT%"
 exit /b %REINSTALL_EXIT%

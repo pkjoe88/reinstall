@@ -79,6 +79,8 @@ param(
     [Parameter(Mandatory = $true)]
     [int]$OsSizeGb,
     [int]$InstallerMiB = 5300,
+    [ValidateSet("UEFI", "MBR")]
+    [string]$BootMode = "UEFI",
     [switch]$PreserveLast
 )
 
@@ -119,6 +121,21 @@ try {
     $disk = Get-Disk -Number $sysPart.DiskNumber -ErrorAction Stop
     $diskTotalMiB = Get-MiB $disk.Size
     $isGpt = ($disk.PartitionStyle -eq "GPT")
+    # Section 80: boot mode must match the disk partition style.
+    # MBR mode on a GPT disk (or UEFI mode on an MBR disk) would
+    # only fail later in trans.sh after the disk is wiped, so
+    # refuse here with the numbers. MBR also caps at 2 TiB: DATA
+    # sits at the disk tail, beyond 2 TiB it is unreachable.
+    if ($BootMode -eq "MBR") {
+        if ($isGpt) {
+            Fail "MBR mode selected but the system disk is GPT. Legacy BIOS cannot boot this disk as-is; convert the disk to MBR first (data will be lost), or use UEFI mode."
+        }
+        if ($diskTotalMiB -gt (2 * 1024 * 1024)) {
+            Fail ("MBR mode: disk is {0} MiB, over the 2 TiB MBR limit. DATA at the disk tail would be unreachable; use a disk of 2 TiB or smaller, or UEFI mode." -f $diskTotalMiB)
+        }
+    } elseif (-not $isGpt) {
+        Fail "UEFI mode selected but the system disk is MBR. Select MBR mode (Win10 only) for a Legacy BIOS machine, or convert the disk to GPT first."
+    }
     $baseMiB = 1041
     if (-not $isGpt) { $baseMiB = 1 }
     $osMiB = $OsSizeGb * 1024
