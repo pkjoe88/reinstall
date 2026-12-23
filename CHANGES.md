@@ -844,3 +844,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 根因：上游 windows-resize.bat 在刪 installer 分割區後對 C 執行 diskpart extend（無大小上限），把 C 一路擴到 DATA 前，first-boot DONE 建 MYDATA 時已無未配置空間（LargestFreeExtent 不足，log 寫 skipped）。§77 版面設計時漏了這個上游行為。
 - 修法：windows-resize.bat 只刪 installer、不 extend。C 停在自訂 OS 大小，中間空間留給 first-boot DONE 建 D: MYDATA（§78 邏輯不變，installer 已刪時該步自動跳過）。
 - 驗證：CRLF 沿用、extend 行已移除且只移除一行。未真機驗；下次重灌驗 C 大小＝自訂值、D: MYDATA 出現。
+
+## §83 GRUB 解壓 7z segfault fallback（2026-12-23）
+
+- 重跑 Win11 輪 stage-1：GRUB zip 下載成功，cygwin 7z 解壓 segfault（exit 139），reinstall.bat 中止，分割區未動。
+- 修法：7z 失敗改用 unzip（同樣排除 i386-efi/locale/themes），不再整段中止。
+- 驗證：bash -n 通過、替換只命中一處。未真機驗，重跑即驗。
