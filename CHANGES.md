@@ -862,3 +862,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - §83 的 unzip fallback 真機不存在（cygwin 沒裝 unzip，exit 127）。
 - 改 PowerShell Expand-Archive（Windows 內建），全解壓，多的 i386-efi/locale/themes 無害。
 - 驗證：bash -n 通過。重跑即驗（§84 kit 會自動刪舊 reinstall.sh 抓新版）。
+
+## §86 DONE 後刪 line-notify.json（2026-12-23）
+
+- 阿達明訂：安裝完一定要刪 DATA 上的 line-notify.json，裡面有 LINE token，被拿去做其他用途就毀了。
+- first-boot DONE 發完 LINE 後、隱藏 DATA 前刪除；下次重灌 prepare 4c 重新問 token/user ID。
+- 驗證：插入點在 DONE Send-LineNotify 之後、Get-DataDrive 還找得到 DATA。未真機驗。

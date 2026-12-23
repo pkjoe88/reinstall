@@ -958,6 +958,22 @@ function Invoke-DoneStage {
     $editionText = Get-EditionText
     Write-Log ("[EDITION] {0}" -f $editionText)
     try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. {3}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $editionText, $activationText) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
+    # Section 86: delete line-notify.json after the DONE message.
+    # It holds the LINE token; leaving it on DATA risks misuse if
+    # the disk/machine changes hands. Next reinstall asks again
+    # during prepare step 4c.
+    try {
+        $lineDrive = Get-DataDrive
+        if ($null -ne $lineDrive) {
+            $lineCfg = ("{0}:\line-notify.json" -f $lineDrive)
+            if (Test-Path $lineCfg) {
+                Remove-Item $lineCfg -Force -ErrorAction Stop
+                Write-Log "[DONE] line-notify.json deleted from DATA."
+            }
+        }
+    } catch {
+        Write-Log ("[DONE] WARNING: could not delete line-notify.json: {0}" -f $_.Exception.Message)
+    }
     try { Invoke-CleanupPhaseA } catch { Write-Log ("[CLEANUP] WARNING: phase A failed: {0}" -f $_.Exception.Message) }
     try { Register-CleanupTask } catch { Write-Log ("[CLEANUP] WARNING: phase B registration failed: {0}" -f $_.Exception.Message) }
     # Section 76: hide REINSTALL-DATA (remove its drive letter)
