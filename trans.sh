@@ -4020,8 +4020,8 @@ EOF
     #    first-boot-progress.ps1：首次登入時在桌面顯示進度條（RunOnce）。
     #    backup-nic-driver.ps1：驅動匯出，首次開機最後一步呼叫。
     #    下載失敗不中斷安裝（grace=true），沒檔案就跳過。
-    if download "$confhome/tools/first-boot-setup.ps1" "$os_dir/first-boot-setup.ps1" true true &&
-        download "$confhome/tools/first-boot-logon.ps1" "$os_dir/first-boot-logon.ps1" true true &&
+    if download "$confhome/tools/first-boot-win7.ps1" "$os_dir/first-boot-win7.ps1" true true &&
+        download "$confhome/tools/locale-zh-tw.xml" "$os_dir/locale-zh-tw.xml" true true &&
         download "$confhome/tools/backup-nic-driver.ps1" "$os_dir/backup-nic-driver.ps1" true true &&
         download "$confhome/windows-first-boot.bat" "$os_dir/windows-first-boot.bat" true true; then
         bats="$bats windows-first-boot.bat"
@@ -7161,10 +7161,21 @@ install_windows() {
     # Section 69: two known ISOs (Win11 LTSC 2024 / Win10 LTSC 2021
     # zh-TW). Cache file is per-version so they never poison each
     # other. Win10 SHA-256 not pinned yet: size-only check.
-    iso_cache_size=5268121600
-    iso_cache_sha256=3140708fad44a3dda089ec0dfa7a4fd8d0e70d63e31e1bc483404aeb8cab730c
-    iso_cache_file=windows.iso
-    iso10_cache_size=5034770432
+    # Section 87 (win7 branch): known Win7 ISOs, size + SHA-256.
+    # One cache file (cache/windows7.iso); a hit needs the cached
+    # file to be a known ISO AND match the requested URL size, so
+    # switching edition/arch never reuses the wrong ISO.
+    win7_iso_pins="
+3396118528 b7ddd38b4579c0dc71e16619e6467261da75edd411427e5775198a943f6c846e
+2626453504 6db9588b3b513b35df103da1fe904714a6d162f781b3fca81ab63f0d2a7053af
+3241158656 10bc01c68594c4f0dac8cf0aaebea075086a654c16d1c6e395812e237f11d04d
+2475814912 6069df83dd8f6042418142b22b2adfe84174aa4043e8272416e762fba3967bdb
+3241572352 4d6de264d9ce5acb24863de731d528976612abaa3d55fa7aacacccbeef587aaa
+2475849728 515444a5a770e928f570dd5756ffc93eb37fd9ce6f06e269e148091e8dbcc796
+3625994240 a371d165c6f6e6012ba6f01942abb252e613fad454557fc32e48f0130e0934ec
+2992934912 befb9372bb6b71e0e062c2a3e3c1a12a45b113c0be1b4a6c1c0122e48e4cd1b0
+"
+    iso_cache_file=windows7.iso
     iso_path=/os/windows.iso
     data_cache_dir=
     data_dev_cache=$(find_data_part_dev)
@@ -7178,34 +7189,19 @@ install_windows() {
         fi
     fi
     iso_cache_hit=false
-    if [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows10.iso" ]; then
-        cache_size=$(stat -c %s "$data_cache_dir/windows10.iso" 2>/dev/null || echo 0)
-        if [ "$cache_size" = "$iso10_cache_size" ]; then
-            # Only use it when the requested ISO is the Win10 one:
-            # the download URL size check below would fail otherwise,
-            # so verify against the URL size when available.
-            if iso_file_matches_url_size "$data_cache_dir/windows10.iso" "$iso"; then
+    if [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows7.iso" ]; then
+        cache_size=$(stat -c %s "$data_cache_dir/windows7.iso" 2>/dev/null || echo 0)
+        if printf '%s\n' "$win7_iso_pins" | grep -q "^$cache_size " &&
+            iso_file_matches_url_size "$data_cache_dir/windows7.iso" "$iso"; then
+            info "Found cached windows7.iso on REINSTALL-DATA, verifying SHA-256..."
+            cache_sha=$(sha256sum "$data_cache_dir/windows7.iso" 2>/dev/null | cut -d' ' -f1)
+            if printf '%s\n' "$win7_iso_pins" | grep -q "^$cache_size $cache_sha$"; then
                 iso_cache_hit=true
-                iso_path="$data_cache_dir/windows10.iso"
-                iso_cache_file=windows10.iso
-                info "Win10 ISO cache hit (size OK), skip download"
-            fi
-        fi
-    fi
-    if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
-        cache_size=$(stat -c %s "$data_cache_dir/windows.iso" 2>/dev/null || echo 0)
-        if [ "$cache_size" = "$iso_cache_size" ]; then
-            info "Found cached windows.iso on REINSTALL-DATA, verifying SHA-256..."
-            cache_sha=$(sha256sum "$data_cache_dir/windows.iso" 2>/dev/null | cut -d' ' -f1)
-            if [ "$cache_sha" = "$iso_cache_sha256" ]; then
-                iso_cache_hit=true
-                iso_path="$data_cache_dir/windows.iso"
-                info "ISO cache hit (SHA-256 OK), skip download"
+                iso_path="$data_cache_dir/windows7.iso"
+                info "Win7 ISO cache hit (SHA-256 OK), skip download"
             else
-                warn "Cached windows.iso SHA-256 mismatch, downloading fresh"
+                warn "Cached windows7.iso SHA-256 mismatch, downloading fresh"
             fi
-        else
-            warn "Cached windows.iso size $cache_size != $iso_cache_size, downloading fresh"
         fi
     fi
 
@@ -7224,28 +7220,53 @@ install_windows() {
     # SHA-256), so a different ISO never poisons the cache.
     if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f /os/windows.iso ]; then
         dl_size=$(stat -c %s /os/windows.iso 2>/dev/null || echo 0)
-        if [ "$dl_size" = "$iso10_cache_size" ]; then
-            mkdir -p "$data_cache_dir" &&
-                cp /os/windows.iso "$data_cache_dir/windows10.iso.tmp" &&
-                mv "$data_cache_dir/windows10.iso.tmp" "$data_cache_dir/windows10.iso" &&
-                info "Win10 ISO cached to REINSTALL-DATA cache/windows10.iso" ||
-                warn "Could not cache Win10 ISO (continuing)"
-        elif [ "$dl_size" = "$iso_cache_size" ]; then
+        if printf '%s\n' "$win7_iso_pins" | grep -q "^$dl_size "; then
             dl_sha=$(sha256sum /os/windows.iso 2>/dev/null | cut -d' ' -f1)
-            if [ "$dl_sha" = "$iso_cache_sha256" ]; then
+            if printf '%s\n' "$win7_iso_pins" | grep -q "^$dl_size $dl_sha$"; then
                 mkdir -p "$data_cache_dir" &&
-                    cp /os/windows.iso "$data_cache_dir/windows.iso.tmp" &&
-                    mv "$data_cache_dir/windows.iso.tmp" "$data_cache_dir/windows.iso" &&
-                    info "ISO cached to REINSTALL-DATA cache/windows.iso for the next reinstall" ||
-                    warn "Could not cache ISO to REINSTALL-DATA (continuing)"
+                    cp /os/windows.iso "$data_cache_dir/windows7.iso.tmp" &&
+                    mv "$data_cache_dir/windows7.iso.tmp" "$data_cache_dir/windows7.iso" &&
+                    info "Win7 ISO cached to REINSTALL-DATA cache/windows7.iso" ||
+                    warn "Could not cache Win7 ISO (continuing)"
             else
-                warn "Downloaded ISO is not the known IoT LTSC ISO (SHA-256 differs); not caching"
+                warn "Downloaded ISO is not a known Win7 ISO (SHA-256 differs); not caching"
             fi
         fi
     fi
     # 续装标记：同一次开机内重跑 /trans.sh 时可跳过清盘（见 should_resume_windows_install）
     : > /tmp/reinstall-resume
     mount -o ro "$iso_path" /iso
+
+    # Section 87 (win7 branch): Embedded Standard 7 runtime ISO is
+    # IBW + Distribution Share; its install.wim is eCore only
+    # (297 MB, verified 2026-12-23) and the desktop comes from
+    # FeaturePack cabs listed in the Application Compatibility
+    # template inside the ISO. Copy those cabs (template order)
+    # plus the en-us language pack into DATA win7/packages so
+    # first-boot can DISM them online; zh-TW lp.cab is cached by
+    # prepare from the MUI ISO and installed after.
+    if [ -f "/iso/DS/Templates/IBW/Application Compatibility.xml" ] && [ -n "$data_cache_dir" ]; then
+        pkg_dir="$(dirname "$data_cache_dir")/win7/packages"
+        mkdir -p "$pkg_dir"
+        : > "$pkg_dir/packages.txt"
+        grep -o 'location="[^"]*"' "/iso/DS/Templates/IBW/Application Compatibility.xml" |
+            sed 's/^location="//; s/"$//; s/%distributionshareroot%//; s/\\/\//g' |
+            while IFS= read -r rel; do
+                src="/iso/DS$rel"
+                base=$(basename "$rel")
+                if [ -f "$src" ]; then
+                    cp "$src" "$pkg_dir/$base" && echo "$base" >> "$pkg_dir/packages.txt"
+                else
+                    warn "Embedded package missing in ISO: $rel"
+                fi
+            done
+        for lp in /iso/DS/Packages/LanguagePack/*en-us*/*.cab; do
+            [ -f "$lp" ] || continue
+            cp "$lp" "$pkg_dir/$(basename "$lp")" &&
+                echo "$(basename "$lp")" >> "$pkg_dir/packages.txt"
+        done
+        info "Embedded packages copied to DATA win7/packages ($(wc -l < "$pkg_dir/packages.txt") cabs)"
+    fi
 
     sources_boot_wim=$(
         cd /iso

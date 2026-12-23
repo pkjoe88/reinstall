@@ -868,3 +868,60 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 阿達明訂：安裝完一定要刪 DATA 上的 line-notify.json，裡面有 LINE token，被拿去做其他用途就毀了。
 - first-boot DONE 發完 LINE 後、隱藏 DATA 前刪除；下次重灌 prepare 4c 重新問 token/user ID。
 - 驗證：插入點在 DONE Send-LineNotify 之後、Get-DataDrive 還找得到 DATA。未真機驗。
+
+## §87 Win7 獨立版（2026-12-23，草稿，未推 fork）
+
+架構決定：獨立 kit（prepare-reinstall-kit-win7.zip）+ fork 的 win7 分支，
+現有 Win10/Win11 kit 與 main 不動。理由：Win7 first-boot 必須 PS2 相容
+重寫、ISO 快取表、windows.xml 都與 main 不同，塞進共用管線會讓
+Win10/11 路徑多一堆版本分支，維護成本更高；獨立分支只共用
+build-data/backup/MAS/LINE 設定等 prepare 端腳本（複製進 kit）。
+kit 的 reinstall.bat confhome 指向 win7 分支，CN 鏡像拿掉
+（那是上游 main，會抓錯分支）。
+
+版本（GUI 單選，x64/x86 都要有）：
+- Ultimate / Home Premium：共用 tw Ultimate ISO（WIM 內含兩版，
+  image name 選版），x64 3,396,118,528、x86 2,626,453,504 bytes。
+- Enterprise：tw Enterprise ISO，x64 3,241,158,656、x86 2,475,814,912。
+- Professional (VL)：tw Pro VL ISO，x64 3,241,572,352、x86 2,475,849,728。
+- Embedded Standard 7 SP1：英文 runtime ISO（x64 3,625,994,240、
+  x86 2,992,934,912）+ MUI ISO 抽 zh-TW lp.cab。x86 一併做：
+  GUI/prepare/first-boot 都已參數化，多的成本只有 lp.cab 抽取與
+  快取表兩列，不做反而要加特例擋。
+- x86 強制 MBR（UEFI 不能開 32 位元）；x64 可勾 MBR，UEFI 需
+  CSM 開、Secure Boot 關（Win7 限制，GUI/文件註明）。
+- DATA 維持碟尾 15GB：Win7 一版快取 = ISO 最大 3.6GB + lp.cab
+  約數百 MB + KB3140245 小檔，遠小於 Win11 的 9.3GiB，15GB 綽綽
+  有餘且與既有 DATA 版面相容。快取只留一版（cache/windows7.iso，
+  size+SHA-256 對表 + URL 大小吻合才命中）。
+
+first-boot（tools/first-boot-win7.ps1，PS2 相容重寫）：
+TLS（KB3140245 wusa + WinHTTP/Schannel/.NET registry，重開）→
+MUI（DISM lp.cab + intl.cpl locale xml + bcdedit locale，重開；
+非 Embedded 跳過）→ DRIVER（pnputil -i -a 逐 INF）→ DONE
+（MAS COM 解壓、LINE、刪 line-notify.json §86、diskpart 刪
+installer 建 D: MYDATA、DATA 移除代號隱藏）。早期 LINE 在 TLS
+階段後發（Win7 沒 TLS 1.2 前發不了）。更新段不跑 Windows
+Update（EOL），也不裝 convenience rollup（KB3125574 需
+KB3020369、約 4GB、會重置網卡，收益低；需要再加）。
+帳號分工與版面同 §54：user + Administrator RDP、DONE 後
+RDP user 登入一次。Home Premium 無 RDP host（版本限制，
+registry 改了也沒用），DONE LINE 照發、流程改實體螢幕登入。
+
+未驗證（全部未真機驗）：Embedded runtime ISO 的 install.wim
+是否為 eCore 最小系統（查證結論：是 IBW+DS，套件靠 answer
+file；本草稿先以一般 WIM 套用路徑實作，ISO 實查後定案）、
+WIM image name 大小寫、lp.cab 在 MUI ISO 內的實際路徑、
+diskpart create partition primary 是否落在中間最大空閒區、
+pnputil 簽章對話框、GUI EXE 重編簽名、win7 分支推送。
+
+Embedded ISO 實查（2026-12-23 下載 x64 runtime 驗 SHA 一致後拆）：
+volume 名 STANDARD 7 SP1 64BIT IBW；DS/install.wim 與
+sources/install.wim 同一檔 297,226,262 bytes，單映像
+「Windows Embedded Standard 7」eCore 1.2GB。DS/Templates/IBW/
+Application Compatibility.xml 就在 ISO 內，158 個 package
+location（FeaturePack 163 個目錄）。做法定案：trans.sh 在
+Alpine 階段照 template 順序把 cabs 複製到 DATA win7/packages
+（加 en-us 語言包），first-boot bat 先 DISM 逐一裝（eCore
+沒 PowerShell，不能先跑 ps1），重開後才進 PS 階段，zh-TW
+lp.cab 最後裝。套件總大小與 DISM online 相依順序未真機驗。

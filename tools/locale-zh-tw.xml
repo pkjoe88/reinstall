@@ -1,0 +1,7 @@
+<gs:GlobalizationServices xmlns:gs="urn:longhornGlobalizationUnattend">
+  <gs:UserList><gs:User UserID="Current" CopySettingsToDefaultUserAcct="true" CopySettingsToSystemAcct="true"/></gs:UserList>
+  <gs:UserLocale><gs:Locale Name="zh-TW" SetAsCurrent="true"/></gs:UserLocale>
+  <gs:SystemLocale Name="zh-TW"/>
+  <gs:UILanguage><gs:Locale Name="zh-TW"/></gs:UILanguage>
+  <gs:LocationPreferences><gs:GeoID Value="237"/></gs:LocationPreferences>
+</gs:GlobalizationServices>

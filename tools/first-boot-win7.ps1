@@ -1,0 +1,258 @@
+# first-boot-win7.ps1 (Section 87, Win7 independent branch)
+# PowerShell 2.0 compatible on purpose: no Storage module, no
+# Invoke-RestMethod, no ConvertFrom-Json, no Expand-Archive.
+# Disk work goes through diskpart + WMI. Stages resume across
+# reboots via a scheduled task, same pattern as first-boot-setup.ps1.
+# Stages: TLS -> MUI -> DRIVER -> DONE. Pure ASCII, CRLF.
+$ErrorActionPreference = "Continue"
+$TaskName = "FirstBootWin7"
+$StateDir = "C:\first-boot-automation"
+$StateFile = Join-Path $StateDir "win7-state.txt"
+$LogFile = Join-Path $StateDir "first-boot-win7.log"
+$Stages = @("TLS", "MUI", "DRIVER", "DONE")
+if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Force -Path $StateDir | Out-Null }
+
+function Write-Log {
+    param([string]$Text)
+    $line = ("[{0}] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Text)
+    Add-Content -Path $LogFile -Value $line -Encoding ascii
+    Write-Host $line
+}
+function Get-State {
+    if (-not (Test-Path $StateFile)) { return "TLS" }
+    $raw = (Get-Content $StateFile -Raw).Trim()
+    if ($Stages -contains $raw) { return $raw }
+    return "TLS"
+}
+function Set-State {
+    param([string]$Stage)
+    Set-Content -Path $StateFile -Value $Stage -Encoding ascii -Force
+}
+function Get-DataDrive {
+    $v = Get-WmiObject Win32_Volume -Filter "Label='REINSTALL-DATA'" -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($null -eq $v -or [string]::IsNullOrEmpty($v.DriveLetter)) { return $null }
+    return $v.DriveLetter.TrimEnd(":")
+}
+function Invoke-Diskpart {
+    param([string[]]$Lines)
+    $script = Join-Path $env:TEMP "win7-diskpart.txt"
+    Set-Content -Path $script -Value $Lines -Encoding ascii -Force
+    $out = & diskpart.exe /s $script 2>&1 | Out-String
+    Write-Log ("diskpart: " + ($out -replace "\s+", " ").Trim())
+    return $out
+}
+function Send-LineNotify {
+    param([string]$Text)
+    $drive = Get-DataDrive
+    if ($null -eq $drive) { Write-Log "[LINE] No DATA drive; skipped."; return $false }
+    $cfgPath = ("{0}:\line-notify.json" -f $drive)
+    if (-not (Test-Path $cfgPath)) { Write-Log "[LINE] No line-notify.json; skipped."; return $false }
+    $raw = Get-Content $cfgPath -Raw
+    $token = $null; $userId = $null
+    if ($raw -match '"token"\s*:\s*"([^"]+)"') { $token = $Matches[1] }
+    if ($raw -match '"userId"\s*:\s*"([^"]+)"') { $userId = $Matches[1] }
+    if ([string]::IsNullOrEmpty($token) -or [string]::IsNullOrEmpty($userId)) {
+        Write-Log "[LINE] line-notify.json missing token/userId; skipped."; return $false
+    }
+    try {
+        # TLS 1.2 enum value; PS2/.NET 3.5 has no named member.
+        [Net.ServicePointManager]::SecurityProtocol = [Enum]::ToObject([Net.SecurityProtocolType], 3072)
+        $esc = $Text.Replace("\", "\\").Replace('"', '\"')
+        $body = '{"to":"' + $userId + '","messages":[{"type":"text","text":"' + $esc + '"}]}'
+        $wc = New-Object Net.WebClient
+        $wc.Headers.Add("Authorization", ("Bearer {0}" -f $token))
+        $wc.Headers.Add("Content-Type", "application/json")
+        $wc.Encoding = [Text.Encoding]::UTF8
+        [void]$wc.UploadString("https://api.line.me/v2/bot/message/push", "POST", $body)
+        Write-Log "[LINE] Sent."
+        return $true
+    } catch {
+        Write-Log ("[LINE] WARNING: send failed: {0}" -f $_.Exception.Message)
+        return $false
+    }
+}
+function Register-ResumeTask {
+    $cmd = 'powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "C:\first-boot-win7.ps1"'
+    & schtasks.exe /create /tn $TaskName /tr $cmd /sc onstart /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-Null
+    Write-Log ("Resume task registered (schtasks exit {0})." -f $LASTEXITCODE)
+}
+function Invoke-TlsStage {
+    $drive = Get-DataDrive
+    if ($null -ne $drive) {
+        $msu = Get-ChildItem ("{0}:\win7" -f $drive) -Filter "windows6.1-kb3140245-*.msu" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($null -ne $msu) {
+            Write-Log ("[TLS] Installing {0}..." -f $msu.Name)
+            $p = Start-Process wusa.exe -ArgumentList ('"{0}" /quiet /norestart' -f $msu.FullName) -Wait -PassThru
+            Write-Log ("[TLS] wusa exit {0} (3010/0 ok, 2359302 already installed)." -f $p.ExitCode)
+        } else { Write-Log "[TLS] WARNING: KB3140245 msu not in DATA win7 folder." }
+    }
+    # WinHTTP default protocols + Schannel + .NET strong crypto.
+    foreach ($path in @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\WinHttp",
+        "HKLM:\SOFTWARE\Wow6432Node\Microsoft\Windows\CurrentVersion\Internet Settings\WinHttp")) {
+        if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+        New-ItemProperty -Path $path -Name "DefaultSecureProtocols" -Value 0xA00 -PropertyType DWord -Force | Out-Null
+    }
+    foreach ($proto in @("TLS 1.1", "TLS 1.2")) {
+        $path = ("HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\{0}\Client" -f $proto)
+        if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }
+        New-ItemProperty -Path $path -Name "Enabled" -Value 1 -PropertyType DWord -Force | Out-Null
+        New-ItemProperty -Path $path -Name "DisabledByDefault" -Value 0 -PropertyType DWord -Force | Out-Null
+    }
+    foreach ($path in @("HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319",
+                        "HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319")) {
+        if (Test-Path $path) {
+            New-ItemProperty -Path $path -Name "SchUseStrongCrypto" -Value 1 -PropertyType DWord -Force | Out-Null
+        }
+    }
+    Write-Log "[TLS] Registry set; rebooting so KB3140245 takes effect."
+    Set-State "MUI"
+    Register-ResumeTask
+    & shutdown.exe /r /t 5 /c "Win7 first-boot: TLS stage reboot" | Out-Null
+    exit 0
+}
+function Invoke-MuiStage {
+    # Early LINE now that TLS 1.2 is live (WinPE-done equivalent).
+    $marker = Join-Path $StateDir "early-line-sent.txt"
+    if (-not (Test-Path $marker)) {
+        $sent = Send-LineNotify -Text ("Reinstall: Win7 first-boot started, {0} ({1}). Please RDP log in once as Administrator." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"))
+        if ($sent) { Set-Content -Path $marker -Value "sent" -Encoding ascii }
+    }
+    $drive = Get-DataDrive
+    $lp = $null
+    if ($null -ne $drive) {
+        $lp = Get-ChildItem ("{0}:\win7" -f $drive) -Filter "lp-zh-TW-*.cab" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+    }
+    if ($null -eq $lp) {
+        Write-Log "[MUI] No lp-zh-TW cab in DATA (non-Embedded zh-TW ISO); skipped."
+        Set-State "DRIVER"; return
+    }
+    Write-Log ("[MUI] Installing {0} via DISM..." -f $lp.Name)
+    $out = & dism.exe /Online /Add-Package /PackagePath:$($lp.FullName) /NoRestart 2>&1 | Out-String
+    Write-Log ("[MUI] DISM exit {0}: {1}" -f $LASTEXITCODE, ($out -replace "\s+", " ").Trim())
+    # System/UI locale to zh-TW for new users and the welcome screen.
+    & control.exe "intl.cpl,,/f:`"C:\locale-zh-tw.xml`"" 2>&1 | Out-Null
+    & bcdedit.exe /set "{current}" locale zh-TW 2>&1 | Out-Null
+    Set-State "DRIVER"
+    Register-ResumeTask
+    Write-Log "[MUI] Rebooting to apply language pack."
+    & shutdown.exe /r /t 5 /c "Win7 first-boot: MUI stage reboot" | Out-Null
+    exit 0
+}
+function Invoke-DriverStage {
+    $drive = Get-DataDrive
+    if ($null -eq $drive) { Write-Log "[DRIVER] No DATA; skipped."; Set-State "DONE"; return }
+    $roots = @()
+    foreach ($d in @("drivers", "nic-driver", "driver-backup")) {
+        $p = ("{0}:\{1}" -f $drive, $d)
+        if (Test-Path $p) { $roots += $p }
+    }
+    $infs = @()
+    foreach ($r in $roots) { $infs += @(Get-ChildItem $r -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue) }
+    Write-Log ("[DRIVER] {0} INF file(s) found in DATA backup." -f $infs.Count)
+    foreach ($inf in $infs) {
+        # Win7 pnputil: -i -a only; no /add-driver or /subdirs.
+        & pnputil.exe -i -a $inf.FullName 2>&1 | Out-Null
+        Write-Log ("[DRIVER] pnputil {0} exit {1}." -f $inf.Name, $LASTEXITCODE)
+    }
+    Set-State "DONE"
+}
+function Install-MasSpareCopy {
+    $drive = Get-DataDrive
+    if ($null -eq $drive) { return }
+    $zip = ("{0}:\cache\Microsoft-Activation-Script-chts.zip" -f $drive)
+    if (-not (Test-Path $zip)) { Write-Log "[MAS] No cached zip; skipped."; return }
+    $dest = "C:\Microsoft-Activation-Script-chts"
+    $stage = "C:\.mas-staging"
+    try {
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        # No Expand-Archive on Win7; Shell.Application COM unzip.
+        $shell = New-Object -ComObject Shell.Application
+        $zipNs = $shell.NameSpace($zip)
+        $destNs = $shell.NameSpace($stage)
+        $destNs.CopyHere($zipNs.Items(), 0x14)
+        $inner = Get-ChildItem $stage | Where-Object { $_.PSIsContainer } | Select-Object -First 1
+        if ($null -eq $inner) { throw "zip has no top-level folder" }
+        if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+        Move-Item $inner.FullName $dest
+        Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Log ("[MAS] Spare copy placed at {0}." -f $dest)
+    } catch { Write-Log ("[MAS] WARNING: {0}" -f $_.Exception.Message) }
+}
+function Invoke-DoneStage {
+    Write-Log "[DONE] Win7 first-boot automation finished."
+    & schtasks.exe /delete /tn $TaskName /f 2>&1 | Out-Null
+    try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: {0}" -f $_.Exception.Message) }
+    $os = Get-WmiObject Win32_OperatingSystem
+    $edition = $os.Caption
+    $act = "Activation: unknown"
+    try {
+        $prod = Get-WmiObject SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL" |
+            Select-Object -First 1
+        if ($null -ne $prod) {
+            if ($prod.LicenseStatus -eq 1) { $act = "Activation: licensed" }
+            else { $act = ("Activation: status {0}" -f $prod.LicenseStatus) }
+        }
+    } catch { }
+    [void](Send-LineNotify -Text ("Reinstall done: {0} Win7 first-boot DONE ({1}). Edition: {2}. {3}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $edition, $act))
+    # Section 86 rule: token file must not stay on DATA.
+    $drive = Get-DataDrive
+    if ($null -ne $drive) {
+        $cfg = ("{0}:\line-notify.json" -f $drive)
+        if (Test-Path $cfg) {
+            Remove-Item $cfg -Force -ErrorAction SilentlyContinue
+            Write-Log "[DONE] line-notify.json deleted from DATA."
+        }
+        try { Copy-Item $LogFile ("{0}:\first-boot-win7.log" -f $drive) -Force } catch { }
+    }
+    # Delete installer partition (label inst_*), create D: MYDATA
+    # in the middle free space, hide DATA by removing its letter.
+    # All via diskpart; partition numbers come from WMI, not guesses.
+    try {
+        $sysDisk = (Get-WmiObject Win32_LogicalDisk -Filter "DeviceID='C:'").PSComputerName
+        $cPart = Get-WmiObject -Query "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='C:'} WHERE AssocClass=Win32_LogicalDiskToPartition" |
+            Select-Object -First 1
+        $diskNum = $cPart.DiskIndex
+        $inst = Get-WmiObject Win32_Volume -Filter "Label LIKE 'inst_%'" -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+        if ($null -ne $inst -and -not [string]::IsNullOrEmpty($inst.DriveLetter)) {
+            $instPart = Get-WmiObject -Query ("ASSOCIATORS OF {{Win32_LogicalDisk.DeviceID='{0}'}} WHERE AssocClass=Win32_LogicalDiskToPartition" -f $inst.DriveLetter) |
+                Select-Object -First 1
+            if ($null -ne $instPart -and $instPart.DiskIndex -eq $diskNum) {
+                [void](Invoke-Diskpart @(
+                    ("select disk {0}" -f $diskNum),
+                    ("select partition {0}" -f ($instPart.Index + 1)),
+                    "delete partition override"))
+                Write-Log "[DONE] Installer partition deleted."
+            }
+        }
+        $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
+        if ($null -eq $dVol) {
+            [void](Invoke-Diskpart @(
+                ("select disk {0}" -f $diskNum),
+                "create partition primary",
+                "format quick fs=ntfs label=MYDATA",
+                "assign letter=D"))
+            Write-Log "[DONE] D: MYDATA creation attempted via diskpart."
+        }
+        $drive2 = Get-DataDrive
+        if ($null -ne $drive2) {
+            [void](Invoke-Diskpart @("select volume {0}" -f $drive2), "remove letter={0}" -f $drive2)
+            Write-Log "[DONE] REINSTALL-DATA letter removed (hidden)."
+        }
+    } catch { Write-Log ("[DONE] WARNING: disk stage failed: {0}" -f $_.Exception.Message) }
+    Set-State "DONE"
+}
+
+$stage = Get-State
+Write-Log ("Win7 first-boot stage: {0}" -f $stage)
+switch ($stage) {
+    "TLS"    { Invoke-TlsStage }
+    "MUI"    { Invoke-MuiStage }
+    "DRIVER" { Invoke-DriverStage; Invoke-DoneStage }
+    "DONE"   { Write-Log "Already DONE; nothing to do." }
+}
