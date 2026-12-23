@@ -925,3 +925,12 @@ Alpine 階段照 template 順序把 cabs 複製到 DATA win7/packages
 （加 en-us 語言包），first-boot bat 先 DISM 逐一裝（eCore
 沒 PowerShell，不能先跑 ps1），重開後才進 PS 階段，zh-TW
 lp.cab 最後裝。套件總大小與 DISM online 相依順序未真機驗。
+
+§87 推出（2026-12-23，阿達批准）：win7 分支自 main 1714ae61 分出，
+commit 2e7ef301（trans.sh、windows.xml、windows-first-boot.bat、
+tools/first-boot-win7.ps1、tools/locale-zh-tw.xml、CHANGES.md）。
+raw 連結實測全 200、大小吻合（trans.sh 346,349、reinstall.sh
+216,878 繼承 main）。GUI EXE 已在 devil-pc ps2exe 編譯
+（prepare-win7-gui.exe，版號 2.0.2.6）並簽名（Valid），
+54,144 bytes，放進獨立 kit，prepare-reinstall-kit-win7.zip
+重建為 62,559 bytes、14 檔。全部未真機驗。
