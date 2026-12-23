@@ -850,3 +850,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 重跑 Win11 輪 stage-1：GRUB zip 下載成功，cygwin 7z 解壓 segfault（exit 139），reinstall.bat 中止，分割區未動。
 - 修法：7z 失敗改用 unzip（同樣排除 i386-efi/locale/themes），不再整段中止。
 - 驗證：bash -n 通過、替換只命中一處。未真機驗，重跑即驗。
+
+## §84 prepare 刪舊 reinstall.sh 快取（2026-12-23）
+
+- §83 推上後連跑兩次仍 segfault、錯誤行號 3705 是舊版：reinstall.bat 只在 reinstall.sh 不存在時下載，kit 目錄裡的舊 copy 一直被沿用，fork 新版永遠抓不到。
+- 修法：prepare step 6 前刪掉 reinstall.bat 旁的 reinstall.sh，stage-1 每次抓最新。
+- 驗證：BOM/CRLF 沿用、替換只命中一處。kit 需重建（bat 在 kit 裡）。

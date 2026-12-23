@@ -1,4 +1,4 @@
-@echo off
+﻿@echo off
 chcp 65001 >nul
 REM prepare-and-reinstall.bat
 REM One-click prepare and reinstall for Windows 11 Enterprise LTSC 2024 (zh-TW, converted to IoTEnterpriseS in first-boot).
@@ -279,6 +279,11 @@ call :log "Press Ctrl+C now to abort, or wait 10 seconds to start the reinstall.
 timeout /t 10
 
 REM --- Step 6: run reinstall.bat ---
+REM Section 84: reinstall.bat only downloads reinstall.sh when it
+REM is missing, so a stale copy next to it silently runs old code
+REM (2026-12-23: three runs hit the pre-section-83 7z segfault).
+REM Always delete the cached copy so stage-1 fetches current code.
+if exist "%~dp0..\reinstall.sh" del /q "%~dp0..\reinstall.sh" >nul 2>&1
 call :log "[6/6] Starting reinstall.bat..."
 call "%REINSTALL_BAT%" windows --iso "%ISO_URL%" --image-name "%IMAGE_NAME%" --os-size-gb %OS_SIZE% %FORCE_BOOT_ARG%
 set "REINSTALL_EXIT=%ERRORLEVEL%"
