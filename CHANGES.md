@@ -856,3 +856,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - §83 推上後連跑兩次仍 segfault、錯誤行號 3705 是舊版：reinstall.bat 只在 reinstall.sh 不存在時下載，kit 目錄裡的舊 copy 一直被沿用，fork 新版永遠抓不到。
 - 修法：prepare step 6 前刪掉 reinstall.bat 旁的 reinstall.sh，stage-1 每次抓最新。
 - 驗證：BOM/CRLF 沿用、替換只命中一處。kit 需重建（bat 在 kit 裡）。
+
+## §85 GRUB 解壓 fallback 改 PowerShell（2026-12-23）
+
+- §83 的 unzip fallback 真機不存在（cygwin 沒裝 unzip，exit 127）。
+- 改 PowerShell Expand-Archive（Windows 內建），全解壓，多的 i386-efi/locale/themes 無害。
+- 驗證：bash -n 通過。重跑即驗（§84 kit 會自動刪舊 reinstall.sh 抓新版）。

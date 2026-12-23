@@ -3705,8 +3705,12 @@ install_grub_win() {
     # 2026-12-23 (exit 139) and killed stage-1. Fall back to
     # unzip with the same exclusions instead of aborting.
     if ! 7z x $tmp/grub.zip -o$tmp -r -y -xr!i386-efi -xr!locale -xr!themes -bso0; then
-        warn "7z failed to extract grub.zip, falling back to unzip"
-        unzip -qo $tmp/grub.zip -d $tmp -x '*/i386-efi/*' '*/locale/*' '*/themes/*'
+        # Section 85: cygwin here has no unzip (2026-12-23, exit
+        # 127). PowerShell Expand-Archive always exists on Windows;
+        # extract everything, the extra i386-efi/locale/themes
+        # folders are harmless.
+        warn "7z failed to extract grub.zip, falling back to PowerShell Expand-Archive"
+        powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w $tmp/grub.zip)' -DestinationPath '$(cygpath -w $tmp)' -Force"
     fi
     grub_dir=$tmp/grub-$grub_ver-for-windows
     grub=$grub_dir/grub
