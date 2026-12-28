@@ -944,6 +944,55 @@ function Install-MasSpareCopy {
         }
     }
 }
+function Install-CloseRdpScript {
+    # Section 90: after D: MYDATA exists, drop close-rdp-3389.bat
+    # on D: for the user to run himself when he no longer needs
+    # RDP. Never executed here: RDP is required during install
+    # (Administrator, then user first logon), so closing 3389 is
+    # the user's own final step. Best-effort: log, never block DONE.
+    $target = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+    if ($null -eq $target) {
+        Write-Log "[RDP] No D: volume (MYDATA not created); close-rdp script skipped."
+        return
+    }
+    if ($target.FileSystemLabel -eq $DataLabel) {
+        Write-Log "[RDP] WARNING: D: is the REINSTALL-DATA partition; close-rdp script skipped."
+        return
+    }
+    if (("D:") -eq $env:SystemDrive) {
+        Write-Log "[RDP] WARNING: D: is the system drive; close-rdp script skipped."
+        return
+    }
+    $batLines = @(
+        "@echo off"
+        "chcp 65001 >nul"
+        "net session >nul 2>&1"
+        "if %errorlevel% neq 0 ("
+        "  echo Please right-click and Run as administrator."
+        "  pause"
+        "  exit /b 1"
+        ")"
+        "reg add `"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server`" /v fDenyTSConnections /t REG_DWORD /d 1 /f"
+        "netsh advfirewall firewall set rule group=`"Remote Desktop`" new enable=No"
+        "sc stop TermService"
+        "sc config TermService start=disabled"
+        "echo."
+        "echo RDP 3389 closed. Remote Desktop disabled."
+        "pause"
+    )
+    try {
+        $batPath = "D:\close-rdp-3389.bat"
+        Set-Content -Path $batPath -Value ($batLines -join "`r`n") -Encoding ascii -Force -ErrorAction Stop
+        if (Test-Path $batPath) {
+            Write-Log ("[RDP] Close-RDP script placed at {0} (not executed)." -f $batPath)
+        } else {
+            Write-Log "[RDP] WARNING: close-rdp script write reported success but file is missing."
+        }
+    } catch {
+        Write-Log ("[RDP] WARNING: placing close-rdp script failed: {0}" -f $_.Exception.Message)
+    }
+}
+
 function Invoke-DoneStage {
     Write-Log "[DONE] First-boot automation finished."
     try {
@@ -1031,6 +1080,9 @@ function Invoke-DoneStage {
     # Section 89: place the MAS spare copy on D: only now that
     # D: MYDATA exists (see Install-MasSpareCopy).
     try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
+    # Section 90: drop close-rdp-3389.bat on D: for the user to
+    # run himself after setup (see Install-CloseRdpScript).
+    try { Install-CloseRdpScript } catch { Write-Log ("[RDP] WARNING: close-rdp script step failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."
 }
 

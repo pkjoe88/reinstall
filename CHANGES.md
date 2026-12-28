@@ -880,3 +880,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 根因：2026-12-28 Win11 真機輪，MAS zip 留在隱藏 DATA 的 cache\，D: 沒有 Microsoft-Activation-Script-chts，阿達手動複製解壓。查 first-boot-setup.ps1：Install-MasSpareCopy 在 DONE 早期（建 D: MYDATA 之前）就跑，當時 D: 是 installer 分割區或 DATA 本身，§76 因此把目的地改成 C:\Microsoft-Activation-Script-chts，跟 §39 原意（安裝完 D:\Microsoft-Activation-Script-chts\ 要存在）不符。
 - 修法：Install-MasSpareCopy 移到 Invoke-DoneStage 最後、D: MYDATA 建好且 DATA 已隱藏之後才跑；目的地改回 D:\Microsoft-Activation-Script-chts。DATA 已隱藏，暫配一個未用代號（X 起往下找）讀 cache\ zip，讀完移除代號恢復隱藏。D: 不存在、D: 是 DATA/系統碟、空間不足、zip 不在、解壓或 MAS_AIO.cmd 驗證失敗（含 Defender 攔截）都只寫 log 不擋 DONE；不自動執行 MAS 本身。
 - 驗證：BOM/CRLF 保留、括號平衡、純 ASCII、prepare 下載位置（DATA\cache\Microsoft-Activation-Script-chts.zip，download-mas.ps1）與 first-boot 讀取位置一致。未真機驗，下一輪檢查 first-boot log [MAS] Spare copy placed at D:\... 與 D:\Microsoft-Activation-Script-chts\MAS\All-In-One-Version-KL\MAS_AIO.cmd 存在。腳本安裝時從 fork 抓，kit 不用換。
+
+## §90 DONE 後在 D: 放關閉 RDP 腳本（2026-12-28）
+
+- 阿達要求：reinstall 完成後把關 3389 的腳本放在 D:，他自己執行。安裝中途要用 RDP（Administrator、user 首次登入），所以只放檔、不自動執行。
+- first-boot-setup.ps1 新增 Install-CloseRdpScript，在 Invoke-DoneStage 最後（D: MYDATA 建好、MAS 放置之後）寫 D:\close-rdp-3389.bat：管理員檢查、fDenyTSConnections=1、停用 Remote Desktop 防火牆規則群組、停用 TermService。D: 不存在、D: 是 DATA/系統碟、寫檔失敗都只寫 log 不擋 DONE，比照 MAS。
+- 驗證：BOM/CRLF 保留、括號平衡、新函數純 ASCII；產生的 bat 內容與已自測版逐行一致（ASCII、CRLF、IF 區塊 echo 無裸括號）。未真機驗，下一輪檢查 D:\close-rdp-3389.bat 存在與 log [RDP] Close-RDP script placed。腳本安裝時從 fork 抓，kit 不用換。
