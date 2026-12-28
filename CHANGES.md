@@ -892,3 +892,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 根因：2026-12-28 先跑 Win11 輪全過（DATA cache/windows.iso 已快取），同台 GUI 選 Win10 LTSC 2021 重跑卻裝成 Win11。查 trans.sh ISO 快取：Win10 快取分支有 URL 大小核對，Win11 快取分支（windows.iso，size+SHA-256）完全沒核對這次要裝的版本，選 Win10 時仍命中 Win11 快取、跳過下載；IMAGE_NAME 是 Win10 名稱，映像比對再靠 §59 唯一 Enterprise LTSC fallback 選中 Win11 映像，默默裝錯版。
 - 修法：trans.sh 以 image_name（reinstall.sh 已轉小寫）判斷 want_win10，只有對應版本的快取可命中（Win10 只用 windows10.iso、Win11 只用 windows.iso），不符就走正常下載；log 印出選擇映像與兩份快取存在狀態。§59 fallback 加版本守門：候選必須含相同主版本（Windows 10/11），不能跨版。prepare-and-reinstall.bat 開頭 log 印 Selected Windows version/ISO/image。
 - 驗證：bash -n 通過；快取判斷 6 種組合（選擇 x 兩份快取有無）模擬全對，含本次事故組合（選 Win10、只有 Win11 快取 -> 下載）。未真機驗，重跑 Win10 即驗，log 應見 want_win10=true 且不命中 windows.iso。trans.sh 安裝時從 fork 抓；prepare bat 在 kit 裡，kit 需重建才有新 log（不影響修法本體）。
+
+## §92 Win11 英文版選項（en-US IoT 直裝，2026-12-28）
+
+- 阿達要求 Win11 多一個直接安裝英文版，裝完保持英文不轉中文，並問是否可直接下載 IoT 版。查證：ntriver 有 en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso，PUT generate-link 實測 success，bytes 5,144,817,664、sha256 4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a，與已知英文 IoT ISO 大小一致。直接裝 IoT 映像（Windows 11 IoT Enterprise LTSC 2024），first-boot EDITION 階段本來就判 Already IoTEnterpriseS 跳過轉版。
+- GUI 新增第三選項 Windows 11 LTSC 2024 (English)，傳 WINVER=11EN；prepare bat 對應英文 IoT ISO/映像名，download-updates 仍以 WinVer 11 查更新。trans.sh 快取三版分開：Win10 windows10.iso、Win11 繁中 windows.iso、Win11 英文 windows11-en.iso（size+SHA-256 釘版），want_variant 守門不跨版命中（§91 教訓）；寫入新快取時刪其他版 ISO，DATA 15GB 只留一版。
+- 英文不轉中文：unattend locale 由映像 Default Language 帶 en-US；first-boot-setup 以 system locale en-* 判英文版，LANG 跳過 zh-TW 語言包、FOD 跳過 zh-TW capabilities（NetFx3/SMB1 照跑）；first-boot-logon 英文版不設 zh-TW 清單/override/culture，地區台灣、時區 Taipei 照設。完成通知 §88 措辭共用。
+- 驗證：三種選擇 x 快取存在組合模擬 15 組全對（不跨版命中）；BOM/CRLF/括號平衡；跨檔名稱（11EN、ISO 檔名、映像名、windows11-en.iso）一致。未真機驗：英文輪 log 應見 want_variant=win11en、[LANG] English install、EDITION Already IoTEnterpriseS、介面英文。

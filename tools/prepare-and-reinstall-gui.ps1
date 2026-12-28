@@ -134,7 +134,7 @@ $lblWinVer.Size = New-Object System.Drawing.Size(120, 20)
 $form.Controls.Add($lblWinVer)
 
 $radWin11 = New-Object System.Windows.Forms.RadioButton
-$radWin11.Text = "Windows 11 LTSC 2024"
+$radWin11.Text = "Windows 11 LTSC 2024 (zh-TW)"
 $radWin11.Location = New-Object System.Drawing.Point(150, 124)
 $radWin11.Size = New-Object System.Drawing.Size(200, 24)
 $radWin11.Checked = $true
@@ -145,6 +145,14 @@ $radWin10.Text = "Windows 10 LTSC 2021"
 $radWin10.Location = New-Object System.Drawing.Point(360, 124)
 $radWin10.Size = New-Object System.Drawing.Size(200, 24)
 $form.Controls.Add($radWin10)
+
+# Section 92: Win11 English (en-US IoT Enterprise LTSC 2024,
+# installed directly as IoT, UI stays English).
+$radWin11En = New-Object System.Windows.Forms.RadioButton
+$radWin11En.Text = "Windows 11 LTSC 2024 (English)"
+$radWin11En.Location = New-Object System.Drawing.Point(150, 148)
+$radWin11En.Size = New-Object System.Drawing.Size(210, 24)
+$form.Controls.Add($radWin11En)
 
 # Section 80: MBR (Legacy BIOS) mode, Win10 only. Old machines
 # that cannot UEFI-boot install Win10 LTSC on an MBR disk;
@@ -318,6 +326,7 @@ $btnStart.Add_Click({
     $psi.FileName = "cmd.exe"
     $winVer = "11"
     if ($radWin10.Checked) { $winVer = "10" }
+    if ($radWin11En.Checked) { $winVer = "11EN" }
     $bootMode = "UEFI"
     if ($chkMbr.Checked) { $bootMode = "MBR" }
     $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole $winVer $bootMode"
@@ -340,6 +349,7 @@ $btnStart.Add_Click({
     $numOs.Enabled = $false
     $radWin11.Enabled = $false
     $radWin10.Enabled = $false
+    $radWin11En.Enabled = $false
     $chkMbr.Enabled = $false
     $chkPreserve.Enabled = $false
     $chkWhole.Enabled = $false
@@ -395,6 +405,7 @@ $timer.Add_Tick({
         $numOs.Enabled = $true
         $radWin11.Enabled = $true
         $radWin10.Enabled = $true
+        $radWin11En.Enabled = $true
         $chkMbr.Enabled = $true
         $chkPreserve.Enabled = $true
         Update-PreserveNote

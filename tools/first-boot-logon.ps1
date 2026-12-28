@@ -634,7 +634,11 @@ function Set-RegionTimeZoneAndCulture {
     }
     try {
         $culture = (Get-Culture).Name
-        if ($culture -eq "zh-TW") {
+        if ($culture -like "en-*") {
+            # Section 92: English install keeps en-US culture;
+            # region and time zone above still set Taiwan/Taipei.
+            Write-Log ("Culture is {0} (English install); leaving it." -f $culture)
+        } elseif ($culture -eq "zh-TW") {
             Write-Log "Culture already zh-TW; nothing to do."
         } else {
             Set-Culture -CultureInfo zh-TW -ErrorAction Stop
@@ -825,6 +829,14 @@ try {
         exit 0
     }
     $current = (Get-WinUserLanguageList)[0].LanguageTag
+    if ($current -like "en-*") {
+        # Section 92: English install stays English; do not set
+        # zh-TW list/override. Region/time zone already set above.
+        Write-Log ("Display language is {0} (English install); leaving it English." -f $current)
+        Copy-SettingsToWelcomeScreen
+        Write-LogonDoneMarker
+        exit 0
+    }
     if ($current -in @("zh-TW", "zh-Hant-TW")) {
         Write-Log ("Display language is already {0}." -f $current)
         Set-DisplayLanguageOverride

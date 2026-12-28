@@ -7165,6 +7165,9 @@ install_windows() {
     iso_cache_sha256=3140708fad44a3dda089ec0dfa7a4fd8d0e70d63e31e1bc483404aeb8cab730c
     iso_cache_file=windows.iso
     iso10_cache_size=5034770432
+    # Section 92: Win11 English en-US IoT Enterprise LTSC 2024.
+    iso11en_cache_size=5144817664
+    iso11en_cache_sha256=4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a
     iso_path=/os/windows.iso
     data_cache_dir=
     data_dev_cache=$(find_data_part_dev)
@@ -7183,13 +7186,19 @@ install_windows() {
     # version check (the Win10 branch had a URL-size check), so the
     # cached Win11 ISO was installed silently. image_name is
     # lowercased by reinstall.sh. Only the matching cache may hit.
+    # Section 92: three variants, each with its own cache file:
+    # Win10 windows10.iso, Win11 zh-TW windows.iso, Win11 English
+    # IoT windows11-en.iso. IoT in the image name means English.
     case "$image_name" in
-    *'windows 10'*) want_win10=true ;;
-    *) want_win10=false ;;
+    *'windows 10'*) want_variant=win10 ;;
+    *iot*) want_variant=win11en ;;
+    *) want_variant=win11 ;;
     esac
-    info "Requested image: $image_name (want_win10=$want_win10)"
+    want_win10=false
+    [ "$want_variant" = win10 ] && want_win10=true
+    info "Requested image: $image_name (want_variant=$want_variant want_win10=$want_win10)"
     if [ -n "$data_cache_dir" ]; then
-        info "ISO cache on DATA: windows.iso=$([ -f "$data_cache_dir/windows.iso" ] && echo present || echo absent) windows10.iso=$([ -f "$data_cache_dir/windows10.iso" ] && echo present || echo absent)"
+        info "ISO cache on DATA: windows.iso=$([ -f "$data_cache_dir/windows.iso" ] && echo present || echo absent) windows10.iso=$([ -f "$data_cache_dir/windows10.iso" ] && echo present || echo absent) windows11-en.iso=$([ -f "$data_cache_dir/windows11-en.iso" ] && echo present || echo absent)"
     fi
     iso_cache_hit=false
     if $want_win10 && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows10.iso" ]; then
@@ -7206,7 +7215,7 @@ install_windows() {
             fi
         fi
     fi
-    if ! $want_win10 && ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
+    if [ "$want_variant" = win11 ] && ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
         cache_size=$(stat -c %s "$data_cache_dir/windows.iso" 2>/dev/null || echo 0)
         if [ "$cache_size" = "$iso_cache_size" ]; then
             info "Found cached windows.iso on REINSTALL-DATA, verifying SHA-256..."
@@ -7220,6 +7229,24 @@ install_windows() {
             fi
         else
             warn "Cached windows.iso size $cache_size != $iso_cache_size, downloading fresh"
+        fi
+    fi
+
+    if [ "$want_variant" = win11en ] && ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows11-en.iso" ]; then
+        cache_size=$(stat -c %s "$data_cache_dir/windows11-en.iso" 2>/dev/null || echo 0)
+        if [ "$cache_size" = "$iso11en_cache_size" ]; then
+            info "Found cached windows11-en.iso on REINSTALL-DATA, verifying SHA-256..."
+            cache_sha=$(sha256sum "$data_cache_dir/windows11-en.iso" 2>/dev/null | cut -d' ' -f1)
+            if [ "$cache_sha" = "$iso11en_cache_sha256" ]; then
+                iso_cache_hit=true
+                iso_path="$data_cache_dir/windows11-en.iso"
+                iso_cache_file=windows11-en.iso
+                info "Win11 English ISO cache hit (SHA-256 OK), skip download"
+            else
+                warn "Cached windows11-en.iso SHA-256 mismatch, downloading fresh"
+            fi
+        else
+            warn "Cached windows11-en.iso size $cache_size != $iso11en_cache_size, downloading fresh"
         fi
     fi
 
@@ -7238,9 +7265,20 @@ install_windows() {
     # SHA-256), so a different ISO never poisons the cache.
     if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f /os/windows.iso ]; then
         dl_size=$(stat -c %s /os/windows.iso 2>/dev/null || echo 0)
-        if [ "$dl_size" = "$iso10_cache_size" ]; then
+        if [ "$dl_size" = "$iso11en_cache_size" ]; then
+            dl_sha=$(sha256sum /os/windows.iso 2>/dev/null | cut -d' ' -f1)
+            if [ "$dl_sha" = "$iso11en_cache_sha256" ]; then
+                mkdir -p "$data_cache_dir" &&
+                    rm -f "$data_cache_dir/windows.iso" "$data_cache_dir/windows10.iso" && cp /os/windows.iso "$data_cache_dir/windows11-en.iso.tmp" &&
+                    mv "$data_cache_dir/windows11-en.iso.tmp" "$data_cache_dir/windows11-en.iso" &&
+                    info "Win11 English ISO cached to REINSTALL-DATA cache/windows11-en.iso" ||
+                    warn "Could not cache Win11 English ISO (continuing)"
+            else
+                warn "Downloaded ISO size matches Win11 English but SHA-256 differs; not caching"
+            fi
+        elif [ "$dl_size" = "$iso10_cache_size" ]; then
             mkdir -p "$data_cache_dir" &&
-                cp /os/windows.iso "$data_cache_dir/windows10.iso.tmp" &&
+                rm -f "$data_cache_dir/windows.iso" "$data_cache_dir/windows11-en.iso" && cp /os/windows.iso "$data_cache_dir/windows10.iso.tmp" &&
                 mv "$data_cache_dir/windows10.iso.tmp" "$data_cache_dir/windows10.iso" &&
                 info "Win10 ISO cached to REINSTALL-DATA cache/windows10.iso" ||
                 warn "Could not cache Win10 ISO (continuing)"
@@ -7248,7 +7286,7 @@ install_windows() {
             dl_sha=$(sha256sum /os/windows.iso 2>/dev/null | cut -d' ' -f1)
             if [ "$dl_sha" = "$iso_cache_sha256" ]; then
                 mkdir -p "$data_cache_dir" &&
-                    cp /os/windows.iso "$data_cache_dir/windows.iso.tmp" &&
+                    rm -f "$data_cache_dir/windows10.iso" "$data_cache_dir/windows11-en.iso" && cp /os/windows.iso "$data_cache_dir/windows.iso.tmp" &&
                     mv "$data_cache_dir/windows.iso.tmp" "$data_cache_dir/windows.iso" &&
                     info "ISO cached to REINSTALL-DATA cache/windows.iso for the next reinstall" ||
                     warn "Could not cache ISO to REINSTALL-DATA (continuing)"

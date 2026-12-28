@@ -58,7 +58,7 @@ REM Section 69: 4th argument selects Windows version: 11 (default,
 REM LTSC 2024) or 10 (LTSC 2021). Both zh-TW Enterprise, converted
 REM to IoTEnterpriseS in first-boot.
 set "WINVER=%~4"
-if not "%WINVER%"=="10" set "WINVER=11"
+if not "%WINVER%"=="10" if not "%WINVER%"=="11EN" set "WINVER=11"
 REM Section 80: 5th argument selects boot mode: UEFI (default) or
 REM MBR (Legacy BIOS, Win10 only). MBR passes --force-boot-mode bios
 REM to reinstall.bat so stage-1 builds the i386-pc grub + bootsector
@@ -68,9 +68,15 @@ if not "%BOOTMODE%"=="MBR" set "BOOTMODE=UEFI"
 if "%BOOTMODE%"=="MBR" if not "%WINVER%"=="10" set "BOOTMODE=UEFI"
 set "FORCE_BOOT_ARG="
 if "%BOOTMODE%"=="MBR" set "FORCE_BOOT_ARG=--force-boot-mode bios"
+REM Section 92: 11EN = Win11 English, en-US IoT Enterprise LTSC
+REM 2024 ISO installed directly as IoT (no edition conversion,
+REM UI stays English). Cache file is separate (windows11-en.iso).
 if "%WINVER%"=="10" (
     set "ISO_FILENAME=zh-tw_windows_10_enterprise_ltsc_2021_x64_dvd_80dba877.iso"
     set "IMAGE_NAME=Windows 10 Enterprise LTSC 2021"
+) else if "%WINVER%"=="11EN" (
+    set "ISO_FILENAME=en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso"
+    set "IMAGE_NAME=Windows 11 IoT Enterprise LTSC 2024"
 ) else (
     set "ISO_FILENAME=zh-tw_windows_11_enterprise_ltsc_2024_x64_dvd_6287d84d.iso"
     set "IMAGE_NAME=Windows 11 Enterprise LTSC 2024"
@@ -233,7 +239,9 @@ call :log "[2/5] NIC driver backup done."
 
 REM --- Step 3: download .msu ---
 call :log "[3/5] Downloading cumulative update into DATA updates folder..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1" -WinVer %WINVER%
+set "UPD_WINVER=%WINVER%"
+if "%UPD_WINVER%"=="11EN" set "UPD_WINVER=11"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1" -WinVer %UPD_WINVER%
 if errorlevel 1 goto :fail_msu
 call :log "[3/5] Cumulative update is ready."
 

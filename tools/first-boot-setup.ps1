@@ -223,7 +223,16 @@ function Initialize-FirstBoot {
     }
 }
 
+function Test-EnglishInstall {
+    # Section 92: Win11 English (en-US IoT ISO) must stay English.
+    # The unattend locale comes from the image default language, so
+    # an en-* system locale means the English variant; zh-TW rounds
+    # always report zh-TW here. Never install zh-TW on English.
+    try { return ((Get-WinSystemLocale).Name -like "en-*") } catch { return $false }
+}
+
 function Invoke-LangStage {
+    if (Test-EnglishInstall) { Write-Log "[LANG] English install (en-US IoT); zh-TW language pack skipped, UI stays English."; return }
     # Section 58: zh-TW ISO installs Traditional Chinese natively;
     # skip the language pack when system locale is already zh-TW.
     try { if ((Get-WinSystemLocale).Name -eq "zh-TW") { Write-Log "[LANG] System locale already zh-TW (zh-TW ISO); language pack skipped."; return } } catch { }
@@ -317,7 +326,14 @@ function Invoke-FodStage {
     }
     $failed = @()
     $needsReboot = $false
-    foreach ($cap in $Capabilities) {
+    # Section 92: English install skips zh-TW capabilities, but
+    # NetFx3/SMB1Protocol below still run.
+    $capsToInstall = $Capabilities
+    if (Test-EnglishInstall) {
+        Write-Log "[FOD] English install; zh-TW language capabilities skipped."
+        $capsToInstall = @()
+    }
+    foreach ($cap in $capsToInstall) {
         # Section 65: zh-TW ISO already carries the zh-TW language
         # capabilities; skip ones already installed instead of
         # reinstalling them from the FoD cache (which no longer
