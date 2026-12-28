@@ -755,7 +755,7 @@ try {
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $label = New-Object System.Windows.Forms.Label
-    $label.Text = "首次安裝已完成，顯示語言已設定為繁體中文。`r`n重新啟動後，介面就會變成中文（會自動登入回桌面）。"
+    $label.Text = "首次安裝已完成。`r`n重新啟動後會自動登入回桌面。"
     $label.Location = New-Object System.Drawing.Point(20, 20)
     $label.Size = New-Object System.Drawing.Size(440, 70)
     $form.Controls.Add($label)

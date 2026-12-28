@@ -868,3 +868,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 阿達明訂：安裝完一定要刪 DATA 上的 line-notify.json，裡面有 LINE token，被拿去做其他用途就毀了。
 - first-boot DONE 發完 LINE 後、隱藏 DATA 前刪除；下次重灌 prepare 4c 重新問 token/user ID。
 - 驗證：插入點在 DONE Send-LineNotify 之後、Get-DataDrive 還找得到 DATA。未真機驗。
+
+## §88 完成通知拿掉語言措辭（2026-12-28）
+
+- 2026-12-28 Win11 真機輪全過；首次登入完成通知還寫「顯示語言已設定為繁體中文、重新啟動後介面變中文」，但現在直接裝繁中 ISO、進桌面就是中文，阿達指出不用再提語言。
+- first-boot-logon.ps1 通知改為「首次安裝已完成。重新啟動後會自動登入回桌面。」，「立即重新啟動」按鈕保留（自動登入重開生效）。
+- 驗證：BOM 保留、只改一行字串、按鈕邏輯未動。腳本安裝時從 fork 抓，kit 不用換。
