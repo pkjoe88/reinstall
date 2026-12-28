@@ -85,6 +85,7 @@ echo prepare-and-reinstall started %DATE% %TIME% >> "%LOG_FILE%"
 echo ============================================================ >> "%LOG_FILE%"
 
 call :log "prepare-and-reinstall: one-click prepare and reinstall"
+call :log "Selected Windows version: Win%WINVER% %BOOTMODE%, ISO %ISO_FILENAME%, image %IMAGE_NAME%"
 call :log "Log file: %LOG_FILE%"
 
 REM --- admin check ---

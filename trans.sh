@@ -7177,8 +7177,22 @@ install_windows() {
             warn "Cannot mount REINSTALL-DATA ($data_dev_cache); ISO cache disabled this run"
         fi
     fi
+    # Section 91: cache reuse must match the requested version.
+    # 2026-12-28 live run: Win11 round cached windows.iso, next round
+    # GUI selected Win10, but the Win11 cache branch below had no
+    # version check (the Win10 branch had a URL-size check), so the
+    # cached Win11 ISO was installed silently. image_name is
+    # lowercased by reinstall.sh. Only the matching cache may hit.
+    case "$image_name" in
+    *'windows 10'*) want_win10=true ;;
+    *) want_win10=false ;;
+    esac
+    info "Requested image: $image_name (want_win10=$want_win10)"
+    if [ -n "$data_cache_dir" ]; then
+        info "ISO cache on DATA: windows.iso=$([ -f "$data_cache_dir/windows.iso" ] && echo present || echo absent) windows10.iso=$([ -f "$data_cache_dir/windows10.iso" ] && echo present || echo absent)"
+    fi
     iso_cache_hit=false
-    if [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows10.iso" ]; then
+    if $want_win10 && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows10.iso" ]; then
         cache_size=$(stat -c %s "$data_cache_dir/windows10.iso" 2>/dev/null || echo 0)
         if [ "$cache_size" = "$iso10_cache_size" ]; then
             # Only use it when the requested ISO is the Win10 one:
@@ -7192,7 +7206,7 @@ install_windows() {
             fi
         fi
     fi
-    if ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
+    if ! $want_win10 && ! $iso_cache_hit && [ -n "$data_cache_dir" ] && [ -f "$data_cache_dir/windows.iso" ]; then
         cache_size=$(stat -c %s "$data_cache_dir/windows.iso" 2>/dev/null || echo 0)
         if [ "$cache_size" = "$iso_cache_size" ]; then
             info "Found cached windows.iso on REINSTALL-DATA, verifying SHA-256..."
@@ -7330,7 +7344,10 @@ install_windows() {
             # untested; if it differs (e.g. no year), pick the single
             # non-N, non-IoT Enterprise LTSC image instead of stalling.
             # Ambiguous lists (0 or 2+ candidates) still wait for input.
-            ltsc_candidates=$(printf '%s\n' "$all_image_names" | grep -i 'Enterprise' | grep -i 'LTSC' | grep -vi 'IoT' | grep -viE 'Enterprise N( |$)' || true)
+            # Section 91: never let the sole-LTSC fallback cross
+            # major versions (Win10 request must not pick Win11).
+            if $want_win10; then ltsc_want='Windows 10'; else ltsc_want='Windows 11'; fi
+            ltsc_candidates=$(printf '%s\n' "$all_image_names" | grep -i "$ltsc_want" | grep -i 'Enterprise' | grep -i 'LTSC' | grep -vi 'IoT' | grep -viE 'Enterprise N( |$)' || true)
             if [ -n "$ltsc_candidates" ] && [ "$(printf '%s\n' "$ltsc_candidates" | wc -l)" = 1 ]; then
                 image_name=$ltsc_candidates
                 info "Image name not matched exactly; using sole Enterprise LTSC image '$image_name' (section 59 fallback)"

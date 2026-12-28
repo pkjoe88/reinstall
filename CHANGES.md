@@ -886,3 +886,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 阿達要求：reinstall 完成後把關 3389 的腳本放在 D:，他自己執行。安裝中途要用 RDP（Administrator、user 首次登入），所以只放檔、不自動執行。
 - first-boot-setup.ps1 新增 Install-CloseRdpScript，在 Invoke-DoneStage 最後（D: MYDATA 建好、MAS 放置之後）寫 D:\close-rdp-3389.bat：管理員檢查、fDenyTSConnections=1、停用 Remote Desktop 防火牆規則群組、停用 TermService。D: 不存在、D: 是 DATA/系統碟、寫檔失敗都只寫 log 不擋 DONE，比照 MAS。
 - 驗證：BOM/CRLF 保留、括號平衡、新函數純 ASCII；產生的 bat 內容與已自測版逐行一致（ASCII、CRLF、IF 區塊 echo 無裸括號）。未真機驗，下一輪檢查 D:\close-rdp-3389.bat 存在與 log [RDP] Close-RDP script placed。腳本安裝時從 fork 抓，kit 不用換。
+
+## §91 Win10 選擇被 Win11 ISO 快取蓋掉（2026-12-28）
+
+- 根因：2026-12-28 先跑 Win11 輪全過（DATA cache/windows.iso 已快取），同台 GUI 選 Win10 LTSC 2021 重跑卻裝成 Win11。查 trans.sh ISO 快取：Win10 快取分支有 URL 大小核對，Win11 快取分支（windows.iso，size+SHA-256）完全沒核對這次要裝的版本，選 Win10 時仍命中 Win11 快取、跳過下載；IMAGE_NAME 是 Win10 名稱，映像比對再靠 §59 唯一 Enterprise LTSC fallback 選中 Win11 映像，默默裝錯版。
+- 修法：trans.sh 以 image_name（reinstall.sh 已轉小寫）判斷 want_win10，只有對應版本的快取可命中（Win10 只用 windows10.iso、Win11 只用 windows.iso），不符就走正常下載；log 印出選擇映像與兩份快取存在狀態。§59 fallback 加版本守門：候選必須含相同主版本（Windows 10/11），不能跨版。prepare-and-reinstall.bat 開頭 log 印 Selected Windows version/ISO/image。
+- 驗證：bash -n 通過；快取判斷 6 種組合（選擇 x 兩份快取有無）模擬全對，含本次事故組合（選 Win10、只有 Win11 快取 -> 下載）。未真機驗，重跑 Win10 即驗，log 應見 want_win10=true 且不命中 windows.iso。trans.sh 安裝時從 fork 抓；prepare bat 在 kit 裡，kit 需重建才有新 log（不影響修法本體）。
