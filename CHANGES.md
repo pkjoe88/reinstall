@@ -874,3 +874,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 2026-12-28 Win11 真機輪全過；首次登入完成通知還寫「顯示語言已設定為繁體中文、重新啟動後介面變中文」，但現在直接裝繁中 ISO、進桌面就是中文，阿達指出不用再提語言。
 - first-boot-logon.ps1 通知改為「首次安裝已完成。重新啟動後會自動登入回桌面。」，「立即重新啟動」按鈕保留（自動登入重開生效）。
 - 驗證：BOM 保留、只改一行字串、按鈕邏輯未動。腳本安裝時從 fork 抓，kit 不用換。
+
+## §89 MAS 備用副本改在 D: MYDATA 建好後放置（2026-12-28）
+
+- 根因：2026-12-28 Win11 真機輪，MAS zip 留在隱藏 DATA 的 cache\，D: 沒有 Microsoft-Activation-Script-chts，阿達手動複製解壓。查 first-boot-setup.ps1：Install-MasSpareCopy 在 DONE 早期（建 D: MYDATA 之前）就跑，當時 D: 是 installer 分割區或 DATA 本身，§76 因此把目的地改成 C:\Microsoft-Activation-Script-chts，跟 §39 原意（安裝完 D:\Microsoft-Activation-Script-chts\ 要存在）不符。
+- 修法：Install-MasSpareCopy 移到 Invoke-DoneStage 最後、D: MYDATA 建好且 DATA 已隱藏之後才跑；目的地改回 D:\Microsoft-Activation-Script-chts。DATA 已隱藏，暫配一個未用代號（X 起往下找）讀 cache\ zip，讀完移除代號恢復隱藏。D: 不存在、D: 是 DATA/系統碟、空間不足、zip 不在、解壓或 MAS_AIO.cmd 驗證失敗（含 Defender 攔截）都只寫 log 不擋 DONE；不自動執行 MAS 本身。
+- 驗證：BOM/CRLF 保留、括號平衡、純 ASCII、prepare 下載位置（DATA\cache\Microsoft-Activation-Script-chts.zip，download-mas.ps1）與 first-boot 讀取位置一致。未真機驗，下一輪檢查 first-boot log [MAS] Spare copy placed at D:\... 與 D:\Microsoft-Activation-Script-chts\MAS\All-In-One-Version-KL\MAS_AIO.cmd 存在。腳本安裝時從 fork 抓，kit 不用換。

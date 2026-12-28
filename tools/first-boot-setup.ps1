@@ -865,37 +865,21 @@ function Invoke-EarlyLineNotify {
 }
 
 function Install-MasSpareCopy {
-    $drive = Get-DataDrive
-    if ($null -eq $drive) {
-        Write-Log "[MAS] No REINSTALL-DATA partition; spare copy skipped."
-        return
-    }
-    $zipPath = ("{0}:\cache\Microsoft-Activation-Script-chts.zip" -f $drive)
-    if (-not (Test-Path $zipPath)) {
-        Write-Log ("[MAS] No cached zip at {0}; spare copy skipped." -f $zipPath)
-        return
-    }
-    # D: after the reinstall is normally the installer partition
-    # (NTFS, label inst_*, after OS and before DATA; DATA was E: on
-    # the 2026-12-15 live run). Never write to the system drive or
-    # to DATA itself if the letters came out differently.
+    # Section 89: run AFTER D: MYDATA is created. Before that, D: is
+    # the installer partition or DATA itself, so earlier sections
+    # either placed the copy on DATA (hidden afterwards, section
+    # 76) or on C:. DATA is already hidden at this point, so give
+    # it a temporary letter to read the cached zip, then remove
+    # the letter again. Best-effort: log and never block DONE.
+    # The MAS tool itself is never executed here.
     $target = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
     if ($null -eq $target) {
-        # Section 43: after the reinstall the installer partition
-        # often has no letter, so D: does not exist (2026-12-16
-        # live run). Assign D: to the DATA volume itself and place
-        # the spare copy there; caches are found by label, so the
-        # letter change is harmless.
-        try {
-            $part = Get-Partition -DriveLetter $drive -ErrorAction Stop
-            Set-Partition -InputObject $part -NewDriveLetter D -ErrorAction Stop
-            Write-Log "[MAS] No D: volume; assigned D: to the REINSTALL-DATA partition."
-            $target = Get-Volume -DriveLetter D -ErrorAction Stop
-            $zipPath = "D:\cache\Microsoft-Activation-Script-chts.zip"
-        } catch {
-            Write-Log ("[MAS] WARNING: could not assign D: ({0}); spare copy stays in the DATA cache." -f $_.Exception.Message)
-            return
-        }
+        Write-Log "[MAS] No D: volume (MYDATA not created); spare copy skipped."
+        return
+    }
+    if ($target.FileSystemLabel -eq $DataLabel) {
+        Write-Log "[MAS] WARNING: D: is the REINSTALL-DATA partition; spare copy skipped."
+        return
     }
     if (("D:") -eq $env:SystemDrive) {
         Write-Log "[MAS] WARNING: D: is the system drive; spare copy skipped."
@@ -905,32 +889,61 @@ function Install-MasSpareCopy {
         Write-Log ("[MAS] WARNING: D: has only {0} bytes free; spare copy skipped." -f $target.SizeRemaining)
         return
     }
-    $destDir = "C:\Microsoft-Activation-Script-chts"
-    $stageDir = "C:\.mas-staging"
+    $dataVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $dataVol) {
+        Write-Log "[MAS] No REINSTALL-DATA partition; spare copy skipped."
+        return
+    }
+    $tempLetter = $null
+    $dataPart = $null
     try {
-        if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction Stop }
-        New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-        Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force -ErrorAction Stop
-        # The archive has one top-level folder
-        # (Microsoft-Activation-Script-chts-master); its contents
-        # become D:\Microsoft-Activation-Script-chts\ directly.
-        $inner = Get-ChildItem $stageDir -Directory | Select-Object -First 1
-        if ($null -eq $inner) { throw "extracted zip has no top-level folder" }
-        $marker = Join-Path $inner.FullName "MAS\All-In-One-Version-KL\MAS_AIO.cmd"
-        if (-not (Test-Path $marker)) { throw "extracted zip is missing MAS_AIO.cmd" }
-        # Replace any previous copy (preserve mode can leave an old
-        # one) only after the new extract verified, so a bad zip
-        # never destroys a working copy.
-        if (Test-Path $destDir) { Remove-Item $destDir -Recurse -Force -ErrorAction Stop }
-        Move-Item $inner.FullName $destDir -ErrorAction Stop
-        Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Log ("[MAS] Spare copy placed at {0} (MAS_AIO.cmd verified)." -f $destDir)
+        if ($null -ne $dataVol.DriveLetter) {
+            $zipPath = ("{0}:\cache\Microsoft-Activation-Script-chts.zip" -f $dataVol.DriveLetter)
+        } else {
+            $used = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
+            foreach ($cand in @("X","Y","Z","W","V","U","T","S","R","Q","P","O","N","M","L","K","J","I","H","G","F","E")) {
+                if ($used -notcontains $cand) { $tempLetter = $cand; break }
+            }
+            if ($null -eq $tempLetter) { throw "no free drive letter for DATA" }
+            $dataPart = Get-Partition -Volume $dataVol -ErrorAction Stop
+            Add-PartitionAccessPath -InputObject $dataPart -AccessPath ("{0}:\" -f $tempLetter) -ErrorAction Stop
+            $zipPath = ("{0}:\cache\Microsoft-Activation-Script-chts.zip" -f $tempLetter)
+        }
+        if (-not (Test-Path $zipPath)) {
+            Write-Log ("[MAS] No cached zip at {0}; spare copy skipped." -f $zipPath)
+            return
+        }
+        $destDir = "D:\Microsoft-Activation-Script-chts"
+        $stageDir = "C:\.mas-staging"
+        try {
+            if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction Stop }
+            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+            Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force -ErrorAction Stop
+            $inner = Get-ChildItem $stageDir -Directory | Select-Object -First 1
+            if ($null -eq $inner) { throw "extracted zip has no top-level folder" }
+            $marker = Join-Path $inner.FullName "MAS\All-In-One-Version-KL\MAS_AIO.cmd"
+            if (-not (Test-Path $marker)) { throw "extracted zip is missing MAS_AIO.cmd (Defender may have removed it)" }
+            if (Test-Path $destDir) { Remove-Item $destDir -Recurse -Force -ErrorAction Stop }
+            Move-Item $inner.FullName $destDir -ErrorAction Stop
+            Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Log ("[MAS] Spare copy placed at {0} (MAS_AIO.cmd verified)." -f $destDir)
+        } catch {
+            Write-Log ("[MAS] WARNING: placing the spare copy failed: {0}" -f $_.Exception.Message)
+            try { if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+        }
     } catch {
-        Write-Log ("[MAS] WARNING: placing the spare copy failed: {0}" -f $_.Exception.Message)
-        try { if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+        Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message)
+    } finally {
+        if (($null -ne $tempLetter) -and ($null -ne $dataPart)) {
+            try {
+                Remove-PartitionAccessPath -InputObject $dataPart -AccessPath ("{0}:\" -f $tempLetter) -ErrorAction Stop
+                Write-Log ("[MAS] Temporary DATA letter {0}: removed (hidden again)." -f $tempLetter)
+            } catch {
+                Write-Log ("[MAS] WARNING: could not remove temporary DATA letter {0}: {1}" -f $tempLetter, $_.Exception.Message)
+            }
+        }
     }
 }
-
 function Invoke-DoneStage {
     Write-Log "[DONE] First-boot automation finished."
     try {
@@ -952,7 +965,6 @@ function Invoke-DoneStage {
             Write-Log ("WARNING: could not copy the log to DATA: {0}" -f $_.Exception.Message)
         }
     }
-    try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
     $activationText = Get-ActivationStatusText
     Write-Log ("[ACTIVATION] {0}" -f $activationText)
     $editionText = Get-EditionText
@@ -1016,6 +1028,9 @@ function Invoke-DoneStage {
     } catch {
         Write-Log ("[DONE] WARNING: could not create D: MYDATA: {0}" -f $_.Exception.Message)
     }
+    # Section 89: place the MAS spare copy on D: only now that
+    # D: MYDATA exists (see Install-MasSpareCopy).
+    try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
     Write-Log "All first-boot stages are done. This script will not run again."
 }
 
