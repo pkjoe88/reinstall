@@ -46,8 +46,12 @@
 #     update nor the built-in KB5132061 can be downloaded, the
 #     script aborts with exit code 1.
 #   - Downloads use BITS (Start-BitsTransfer), which resumes an
-#     interrupted transfer from its persisted job; if BITS is unavailable
-#     the script falls back to Invoke-WebRequest.
+#     interrupted transfer from its persisted job. Section 95: a BITS
+#     job in TransientError/Error, or with no byte progress for 120
+#     seconds, is cancelled and the download falls back to curl.exe
+#     (built into Windows 10/11, resumes with -C -), then to
+#     Invoke-WebRequest. No path waits forever: BITS and curl both
+#     have a 7200-second overall cap.
 #   - After every download the size and SHA-256 are verified. A mismatch
 #     deletes the file and aborts with a manual-download hint.
 #   - No password is generated, read, or written by this script.
@@ -162,14 +166,32 @@ function Test-RemoteSize {
 
 function Invoke-BitsDownload {
     param([string]$Url, [string]$Destination, [string]$DisplayName)
+    # Section 95: never wait on BITS forever. A job that enters
+    # TransientError/Error, or makes no byte progress for 120
+    # seconds, is cancelled and $false is returned so the caller
+    # falls back to curl.exe. (2026-12-29: KB5143899 sat at 0% in
+    # TransientError for 40 minutes; the old loop only handled the
+    # "Error" state and printed 0% forever.)
+    $stallLimitSec = 120
+    $overallLimitSec = 7200
     # Resume a suspended BITS job from a previous run, if one exists.
+    # A previous job already in Error/TransientError is removed and
+    # reported as failed right away so the fallback runs instead of
+    # resuming into the same stall.
     $job = Get-BitsTransfer -Name $DisplayName -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -ne $job) {
         if ($job.JobState -eq "Transferred") {
             Complete-BitsTransfer -BitsJob $job -ErrorAction Stop
             return $true
         }
-        if ($job.JobState -in @("Suspended", "Error", "TransientError")) {
+        if ($job.JobState -in @("Error", "TransientError")) {
+            $reason = ""
+            if ($null -ne $job.ErrorDescription) { $reason = $job.ErrorDescription }
+            Write-Log ("  [bits] previous job is {0} ({1}); cancelling it, will fall back." -f $job.JobState, $reason)
+            Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
+            return $false
+        }
+        if ($job.JobState -eq "Suspended") {
             Write-Log "  [bits] resuming previous transfer job."
             Resume-BitsTransfer -BitsJob $job -Asynchronous -ErrorAction Stop
         } else {
@@ -178,11 +200,14 @@ function Invoke-BitsDownload {
     } else {
         $job = Start-BitsTransfer -Source $Url -Destination $Destination -DisplayName $DisplayName -Description "Windows update .msu download" -Asynchronous -ErrorAction Stop
     }
+    $startedAt = Get-Date
+    $lastBytes = -1
+    $lastProgressAt = Get-Date
     while ($true) {
         Start-Sleep -Seconds 10
         $job = Get-BitsTransfer -Name $DisplayName -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -eq $job) {
-            Write-Log "  [bits] transfer job disappeared."
+            Write-Log "  [bits] transfer job disappeared; will fall back."
             return $false
         }
         switch ($job.JobState) {
@@ -190,18 +215,36 @@ function Invoke-BitsDownload {
                 Complete-BitsTransfer -BitsJob $job -ErrorAction Stop
                 return $true
             }
-            "Error" {
+            { $_ -in @("Error", "TransientError") } {
                 $reason = ""
                 if ($null -ne $job.ErrorDescription) { $reason = $job.ErrorDescription }
-                Write-Log ("  [bits] transfer failed: {0}" -f $reason)
+                Write-Log ("  [bits] transfer {0}: {1} Cancelling, will fall back." -f $job.JobState, $reason)
                 Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
                 return $false
             }
             default {
                 $done = $job.BytesTransferred
                 $total = $job.BytesTotal
+                if ($done -gt $lastBytes) {
+                    $lastBytes = $done
+                    $lastProgressAt = Get-Date
+                }
                 if ($total -gt 0) {
                     Write-Log ("  [bits] {0} / {1} bytes ({2}%)" -f $done, $total, [int](100 * $done / $total))
+                } else {
+                    Write-Log ("  [bits] {0} bytes (total unknown, state {1})" -f $done, $job.JobState)
+                }
+                $stalledSec = [int]((Get-Date) - $lastProgressAt).TotalSeconds
+                if ($stalledSec -ge $stallLimitSec) {
+                    Write-Log ("  [bits] no progress for {0}s (state {1}, {2} bytes); cancelling, will fall back." -f $stalledSec, $job.JobState, $done)
+                    Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
+                    return $false
+                }
+                $elapsedSec = [int]((Get-Date) - $startedAt).TotalSeconds
+                if ($elapsedSec -ge $overallLimitSec) {
+                    Write-Log ("  [bits] overall limit {0}s reached; cancelling, will fall back." -f $overallLimitSec)
+                    Remove-BitsTransfer -BitsJob $job -ErrorAction SilentlyContinue
+                    return $false
                 }
             }
         }
@@ -210,8 +253,44 @@ function Invoke-BitsDownload {
 
 function Invoke-FallbackDownload {
     param([string]$Url, [string]$Destination)
-    Write-Log "  [fallback] BITS is unavailable, using Invoke-WebRequest (no resume)."
-    Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -ErrorAction Stop
+    # Section 95: direct download fallback. curl.exe ships with
+    # Windows 10 1803+ / Windows 11 (System32\curl.exe) and resumes
+    # a partial file with -C -. --speed-limit/--speed-time abort a
+    # stalled transfer instead of hanging; --max-time caps the
+    # whole attempt. Invoke-WebRequest is the last resort.
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (-not (Test-Path $curl)) {
+        $cmd = Get-Command curl.exe -ErrorAction SilentlyContinue
+        if ($null -ne $cmd) { $curl = $cmd.Source } else { $curl = $null }
+    }
+    if ($null -ne $curl) {
+        $resume = (Test-Path $Destination) -and ((Get-Item $Destination).Length -gt 0)
+        for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $curlArgs = @("-L", "--fail", "--retry", "3", "--retry-delay", "5",
+                          "--connect-timeout", "30",
+                          "--speed-limit", "1024", "--speed-time", "120",
+                          "--max-time", "7200")
+            if ($resume) { $curlArgs += @("-C", "-") }
+            $curlArgs += @("-o", $Destination, $Url)
+            Write-Log ("  [fallback] curl.exe download (attempt {0}, resume={1}) ..." -f $attempt, $resume)
+            & $curl @curlArgs
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { return $true }
+            Write-Log ("  [fallback] curl.exe exited with code {0}." -f $code)
+            if ($resume) {
+                # Server may not support range resume (curl 33) or the
+                # partial file may be unusable: delete and retry fresh.
+                Write-Log "  [fallback] discarding partial file and retrying without resume."
+                Remove-Item $Destination -Force -ErrorAction SilentlyContinue
+                $resume = $false
+            } else {
+                break
+            }
+        }
+        return $false
+    }
+    Write-Log "  [fallback] curl.exe not found, using Invoke-WebRequest (no resume)."
+    Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -TimeoutSec 7200 -ErrorAction Stop
     return $true
 }
 
@@ -243,15 +322,23 @@ function Get-UpdateFile {
     }
     $ok = $false
     $bitsAvailable = $null -ne (Get-Command Start-BitsTransfer -ErrorAction SilentlyContinue)
-    try {
-        if ($bitsAvailable) {
+    if ($bitsAvailable) {
+        try {
             $ok = Invoke-BitsDownload -Url $Entry.Url -Destination $dest -DisplayName $display
-        } else {
-            $ok = Invoke-FallbackDownload -Url $Entry.Url -Destination $dest
+        } catch {
+            Write-Log ("  [bits] download threw: {0}" -f $_.Exception.Message)
+            $ok = $false
         }
-    } catch {
-        Write-Log ("[ERROR] download failed: {0}" -f $_.Exception.Message)
-        $ok = $false
+    }
+    if (-not $ok) {
+        # Section 95: BITS unavailable, errored, or stalled and was
+        # cancelled above; try the direct download before giving up.
+        try {
+            $ok = Invoke-FallbackDownload -Url $Entry.Url -Destination $dest
+        } catch {
+            Write-Log ("[ERROR] fallback download failed: {0}" -f $_.Exception.Message)
+            $ok = $false
+        }
     }
     if (-not $ok) {
         Write-Log ("[ERROR] {0} could not be downloaded." -f $Entry.Name)

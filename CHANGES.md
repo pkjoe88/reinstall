@@ -911,3 +911,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 根因：§92 新增的 Windows 11 LTSC 2024 (English) radio 在 y=148，OS 大小欄位在 y=152-156，兩者重疊把自訂大小輸入欄蓋住（阿達截圖實測）。
 - 修法：OS 大小列下移到 y=180，預估版面 y=212；依阿達要求移除「保留最後一顆分區」勾選、說明文字與「整顆保留磁碟複製到 DATA」勾選（他從沒保留過），GUI 固定傳 N N 給 .bat 不觸發詢問，行為固定不保留。腳本端保留邏輯（prepare .bat %2/%3、build-data-partition -PreserveLast、backup-preserved-d）保留給手動 .bat 入口，未刪除。按鈕以下上移，視窗 660x560。
 - 驗證：18 個控制項矩形重疊檢查全過（零重疊）；devil-pc PowerShell Parser PARSE_OK；PS2EXE 重編、sign-all 簽名 Valid，EXE 43,904 bytes，內含 Section 94 標記且無保留選項文字。未真機驗，下一輪開 GUI 目視確認 OS 大小欄位與三個版本選項不重疊、無保留選項。
+
+## §95 download-updates BITS 停滯偵測＋curl fallback（2026-12-29）
+
+- 根因：阿達實測 §94 kit，Win11 KB5143899 最新版 msu（4,769,295,620 bytes）BITS 下載 40 分鐘 0%，Get-BitsTransfer 顯示 JobState=TransientError、BytesTransferred=0（checkpoint KB5043080 那包正常）。舊 Invoke-BitsDownload 迴圈只處理 Error 狀態，TransientError 落入 default 無限印 0%，且無停滯/總時上限；BITS 失敗也直接報錯、不走 fallback。
+- 修法：BITS 進入 TransientError/Error 立即取消並回失敗；BytesTransferred 120 秒無進展視為停滯取消；整體上限 7200 秒。上一輪殘留的 Error/TransientError job 不再 resume，直接移除走 fallback。BITS 失敗/不可用改走 Invoke-FallbackDownload：優先 System32\curl.exe（Win10 1803+/Win11 內建，-L --fail --retry 3、--speed-limit 1024 --speed-time 120 防停滯、--max-time 7200、-C - 續傳，續傳失敗刪 partial 重下一次），curl 不存在才 Invoke-WebRequest（TimeoutSec 7200）。下載後大小/hash 驗證不變。
+- 驗證：純 ASCII、CRLF、無 BOM、大括號平衡；BITS 正常/TransientError/停滯/慢速有進展四路徑邏輯模擬正確。VM 無 pwsh，未做 PowerShell parse。未真機驗：重跑應見 checkpoint 命中快取、KB5143899 若 BITS 再 TransientError 會印 cancelling, will fall back 後改 curl 下載。download-updates.ps1 在 kit 裡，kit 需重包。
