@@ -905,3 +905,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 根因：2026-12-28 Win10 輪 UPD1 checkpoint KB5062554 wusa 回 3010、重開後 build 仍 19044.1288（未套上），UPD2/UPD3 跳過、EDITION 失敗，默默交出 EnterpriseS。隔天手動重裝同一 msu 約 1 小時後 UBR 7725、重開 7943，轉 IoT 成功——msu 本身沒問題，流程缺驗證/重試，wusa timeout 1800s 也可能太短。另查出 EDITION 轉版金鑰寫死 Win11 的 KBN8V，Win10 應為 QPM6N（Win11 金鑰在 Win10 回 0xC004E016）。
 - 修法：first-boot 新增 UPD1V/UPD1V2 階段——checkpoint 重開後驗 UBR>=6093，沒上去重裝 checkpoint 一次再重開再驗，仍失敗寫 upd-failed.marker，DONE LINE 與完成對話框都明講「更新未套用、未轉 IoT」；wusa timeout 1800->7200s；完成通知 watcher 等待 6->12 小時。EDITION 金鑰依 build 分版（19044 用 QPM6N、其餘 KBN8V）。download-updates.ps1 Win10 更新組為空（下載失敗且無快取）改 exit 1，prepare 在破壞步驟前停下，不再印 ready。first-boot-logon：unlock-console CIM 註冊先設 Enabled、失敗 fallback schtasks onevent；Copy-UserInternationalSettingsToSystem 先查 cmdlet 存在（Win10 沒有）跳過不報 WARNING。
 - 驗證：結構檢查（括號平衡/BOM/CRLF/ASCII）、三變體流程模擬。未真機驗，下一輪 Win10 log 應見 [UPD1V] Checkpoint verified 與 EDITION Converted to IoTEnterpriseS。download-updates.ps1 在 kit 裡，kit 需重包。
+
+## §94 GUI 版面修正＋移除保留分區選項（2026-12-29）
+
+- 根因：§92 新增的 Windows 11 LTSC 2024 (English) radio 在 y=148，OS 大小欄位在 y=152-156，兩者重疊把自訂大小輸入欄蓋住（阿達截圖實測）。
+- 修法：OS 大小列下移到 y=180，預估版面 y=212；依阿達要求移除「保留最後一顆分區」勾選、說明文字與「整顆保留磁碟複製到 DATA」勾選（他從沒保留過），GUI 固定傳 N N 給 .bat 不觸發詢問，行為固定不保留。腳本端保留邏輯（prepare .bat %2/%3、build-data-partition -PreserveLast、backup-preserved-d）保留給手動 .bat 入口，未刪除。按鈕以下上移，視窗 660x560。
+- 驗證：18 個控制項矩形重疊檢查全過（零重疊）；devil-pc PowerShell Parser PARSE_OK；PS2EXE 重編、sign-all 簽名 Valid，EXE 43,904 bytes，內含 Section 94 標記且無保留選項文字。未真機驗，下一輪開 GUI 目視確認 OS 大小欄位與三個版本選項不重疊、無保留選項。
