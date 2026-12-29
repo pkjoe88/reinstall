@@ -241,7 +241,7 @@ REM --- Step 3: download .msu ---
 call :log "[3/5] Downloading cumulative update into DATA updates folder..."
 set "UPD_WINVER=%WINVER%"
 if "%UPD_WINVER%"=="11EN" set "UPD_WINVER=11"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1" -WinVer %UPD_WINVER%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-updates.ps1" -WinVer %UPD_WINVER% -Variant %WINVER%
 if errorlevel 1 goto :fail_msu
 call :log "[3/5] Cumulative update is ready."
 

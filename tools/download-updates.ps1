@@ -45,6 +45,21 @@
 #   - One cumulative update is required: if neither the Catalog
 #     update nor the built-in KB5132061 can be downloaded, the
 #     script aborts with exit code 1.
+#   - Section 96: before any download, caches belonging to the
+#     OTHER Windows variants are deleted (ISO cache in DATA\cache
+#     and .msu files in DATA\updates), because DATA is 15 GB and
+#     holds one variant set; section 79 removed the other
+#     version's .msu only after the new set downloaded, which is
+#     too late when the disk fills mid-download (2026-12-29:
+#     Win10 set + Win11 checkpoint left 535 MB, KB5143899 BITS
+#     TransientError "not enough disk space"). Same-variant
+#     caches are kept and still hit. DATA\fod is kept: its only
+#     file (NetFx3 CAB, ~71 MB) carries no variant in its name,
+#     so it cannot be told apart per variant. After cleanup the
+#     free space is checked against this variant's estimated
+#     need (ISO cache if absent + update set + margin); not
+#     enough space fails here with the numbers, before any
+#     download starts.
 #   - Downloads use BITS (Start-BitsTransfer), which resumes an
 #     interrupted transfer from its persisted job. Section 95: a BITS
 #     job in TransientError/Error, or with no byte progress for 120
@@ -60,8 +75,14 @@
 
 param(
     [ValidateSet("10", "11")]
-    [string]$WinVer = "11"
+    [string]$WinVer = "11",
+    # Section 96: full variant for cache cleanup. Win11 zh and
+    # Win11 English share the WinVer 11 update set but have
+    # separate ISO caches, so prepare passes the variant through.
+    [ValidateSet("10", "11", "11EN")]
+    [string]$Variant = ""
 )
+if ($Variant -eq "") { $Variant = $WinVer }
 
 $DataLabel = "REINSTALL-DATA"
 $UpdatesDirName = "updates"
@@ -549,6 +570,115 @@ function Remove-StaleTargetMsus {
     }
 }
 
+function Remove-OtherVariantCaches {
+    param([string]$Drive, [string]$UpdatesDir)
+    # Section 96: delete caches of the other variants BEFORE
+    # downloading this variant's set. ISO caches live in
+    # DATA\cache (trans.sh writes them, section 91/92 names);
+    # update .msu files live in DATA\updates and are told apart
+    # by the windows10.0 / windows11.0 prefix. Same-variant
+    # files are never touched here, so a same-variant re-run
+    # still hits its cache. Every deletion is logged with the
+    # bytes freed.
+    $isoCacheByVariant = @{
+        "11"   = "windows.iso"
+        "10"   = "windows10.iso"
+        "11EN" = "windows11-en.iso"
+    }
+    $freed = [long]0
+    $cacheDir = ("{0}:\cache" -f $Drive)
+    foreach ($v in $isoCacheByVariant.Keys) {
+        if ($v -eq $Variant) { continue }
+        foreach ($suffix in @("", ".aria2")) {
+            $path = Join-Path $cacheDir ($isoCacheByVariant[$v] + $suffix)
+            if (Test-Path $path) {
+                $size = (Get-Item $path).Length
+                Write-Log ("[cache] Section 96: removing other-variant ISO cache {0} ({1} bytes, variant {2}, this run is {3})." -f $path, $size, $v, $Variant)
+                Remove-Item $path -Force -ErrorAction SilentlyContinue
+                if (-not (Test-Path $path)) { $freed += $size }
+            }
+        }
+    }
+    $otherPrefix = if ($WinVer -eq "10") { "windows11.0" } else { "windows10.0" }
+    $others = @(Get-ChildItem -Path $UpdatesDir -Filter ($otherPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
+    foreach ($f in $others) {
+        Write-Log ("[cache] Section 96: removing other-variant update {0} ({1} bytes, this run is Win{2})." -f $f.FullName, $f.Length, $WinVer)
+        Remove-Item $f.FullName -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path $f.FullName)) { $freed += $f.Length }
+    }
+    if ($freed -gt 0) {
+        Write-Log ("[cache] Section 96: freed {0} bytes of other-variant caches." -f $freed)
+    } else {
+        Write-Log "[cache] Section 96: no other-variant caches to remove."
+    }
+    return $freed
+}
+
+function Test-DataSpace {
+    param([string]$Drive, [string]$UpdatesDir)
+    # Section 96: estimate this variant's remaining need and
+    # fail before downloading when DATA cannot hold it, instead
+    # of dying mid-download with a BITS disk-full error.
+    # Components (measured 2026-12-29, rounded up):
+    #   ISO cache, only when this variant's cache file is absent
+    #     or the wrong size (trans.sh re-downloads then):
+    #     Win11 zh 5268121600, Win10 5034770432,
+    #     Win11 EN 5144817664 bytes.
+    #   Update set reserve: Win11 checkpoint+latest about
+    #     5.3 GB, reserve 5.6 GB; Win10 checkpoint+latest about
+    #     1.8 GB, reserve 2.0 GB. Same-variant .msu bytes already
+    #     on DATA count against the reserve.
+    #   Margin 256 MB for fod/MAS/driver/log growth.
+    # DATA\fod is not estimated: the NetFx3 CAB is about 71 MB
+    # and already inside the margin when present.
+    $isoSizeByVariant = @{
+        "11"   = [long]5268121600
+        "10"   = [long]5034770432
+        "11EN" = [long]5144817664
+    }
+    $isoNameByVariant = @{
+        "11"   = "windows.iso"
+        "10"   = "windows10.iso"
+        "11EN" = "windows11-en.iso"
+    }
+    $isoNeed = [long]0
+    $isoPath = Join-Path ("{0}:\cache" -f $Drive) $isoNameByVariant[$Variant]
+    if ((Test-Path $isoPath) -and ((Get-Item $isoPath).Length -eq $isoSizeByVariant[$Variant])) {
+        Write-Log ("[space] ISO cache present: {0} ({1} bytes)." -f $isoPath, $isoSizeByVariant[$Variant])
+    } else {
+        $isoNeed = $isoSizeByVariant[$Variant]
+        Write-Log ("[space] ISO cache absent or wrong size; reserving {0} bytes for {1}." -f $isoNeed, $isoPath)
+    }
+    $updateReserve = if ($WinVer -eq "10") { [long]2000000000 } else { [long]5600000000 }
+    $existing = @(Get-ChildItem -Path $UpdatesDir -Filter ($MsuPrefix + "-kb*-x64_*.msu") -File -ErrorAction SilentlyContinue)
+    $existingBytes = [long]0
+    foreach ($f in $existing) { $existingBytes += $f.Length }
+    $updateNeed = $updateReserve - $existingBytes
+    if ($updateNeed -lt 0) { $updateNeed = [long]0 }
+    if ($existing.Count -ge 2) {
+        # Checkpoint + target already cached: the set is complete
+        # and downloads will hash-skip, so the reserve headroom
+        # must not block a same-variant re-run on a nearly full
+        # DATA.
+        $updateNeed = [long]0
+    }
+    $margin = [long]268435456
+    $needed = $isoNeed + $updateNeed + $margin
+    $vol = Get-Volume -DriveLetter $Drive -ErrorAction SilentlyContinue
+    if ($null -eq $vol) {
+        Write-Log "[space] Could not read DATA free space; continuing without the space check."
+        return $true
+    }
+    $free = [long]$vol.SizeRemaining
+    Write-Log ("[space] DATA free {0} bytes; estimated need {1} bytes (ISO {2} + updates {3} after {4} cached + margin {5})." -f $free, $needed, $isoNeed, $updateNeed, $existingBytes, $margin)
+    if ($free -lt $needed) {
+        Write-Host ("[FAIL] REINSTALL-DATA does not have room for the Win{0} cache set: free {1} bytes, estimated need {2} bytes, short by {3} bytes." -f $Variant, $free, $needed, ($needed - $free))
+        Write-Host "[FAIL] Other-variant caches were already removed above. Free space on DATA (old preserved-D, logs, or manual files), then run prepare again. Nothing was downloaded."
+        return $false
+    }
+    return $true
+}
+
 # --- main ---
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -571,6 +701,12 @@ if (-not (Test-Path $updatesDir)) {
 } else {
     Write-Log ("Using {0}." -f $updatesDir)
 }
+
+# Section 96: clear other-variant caches and check space
+# before any download (see header). Failing here stops prepare
+# before the reinstall, with the numbers in the log.
+$null = Remove-OtherVariantCaches -Drive $drive -UpdatesDir $updatesDir
+if (-not (Test-DataSpace -Drive $drive -UpdatesDir $updatesDir)) { exit 1 }
 
 $downloadedLabel = $null
 $catalogUpdate = Get-LatestCatalogUpdate
