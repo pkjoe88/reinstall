@@ -91,7 +91,7 @@ $MsuPattern = "windows*.0-kb*-x64_*.msu"
 # updates require KB5062554 installed first on the standalone
 # package path, so UPD1 installs checkpoints, reboots, UPD2 the rest.
 $CheckpointKbs = @(5043080, 5062554)
-$Stages = @("LANG", "FOD", "UPD1", "UPD2", "UPD3", "DRIVER", "EDITION", "DONE")
+$Stages = @("LANG", "FOD", "UPD1", "UPD1V", "UPD1V2", "UPD2", "UPD3", "DRIVER", "EDITION", "DONE")
 $MaxAttempts = 3
 $MaxRebootsPerStage = 2
 $RebootExitCodes = @(3010, 1641)
@@ -502,7 +502,7 @@ function Invoke-UpdateStage {
             $o = wusa.exe "$Msu" /quiet /norestart 2>&1 | Out-String
             $code = $LASTEXITCODE
             [PSCustomObject]@{ TimedOut = $false; ExitCode = $code; Output = $o; Success = ($code -eq 0) }
-        } -ArgumentList @($msu.Path) -TimeoutSec 1800 -Name ("wusa {0}" -f $kbName)
+        } -ArgumentList @($msu.Path) -TimeoutSec 7200 -Name ("wusa {0}" -f $kbName)
         if ($r.TimedOut) {
             Write-Log ("[{0}] TIMEOUT installing {1}; rebooting anyway (it may still have installed)." -f $Stage, $kbName)
             $installedAny = $true
@@ -522,6 +522,35 @@ function Invoke-UpdateStage {
     }
     Write-Log ("[{0}] Nothing installed; no reboot for this stage." -f $Stage)
     return "NEXT"
+}
+
+
+function Invoke-CheckpointVerifyStage {
+    param([bool]$Final)
+    # Section 93: wusa exit 3010 is not proof the checkpoint
+    # landed. 2026-12-28: KB5062554 returned 3010, rebooted, build
+    # stayed 19044.1288, UPD2/UPD3 skipped, edition conversion
+    # failed silently. Verify UBR after the reboot; reinstall the
+    # checkpoint once; if still below target, mark the failure so
+    # DONE reports it instead of pretending success. Manual rerun
+    # of the same .msu took about an hour, hence the 7200s wusa
+    # timeout in Invoke-UpdateStage.
+    $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction SilentlyContinue
+    if ($null -eq $cv -or [string]$cv.CurrentBuild -ne "19044") {
+        Write-Log "[UPD1V] Not Win10 build 19044; checkpoint verify skipped."
+        return "NEXT"
+    }
+    if ([int]$cv.UBR -ge 6093) {
+        Write-Log ("[UPD1V] Checkpoint verified: build 19044.{0} >= 19044.6093." -f $cv.UBR)
+        return "NEXT"
+    }
+    if ($Final) {
+        Write-Log ("[UPD1V] FAILED: build still 19044.{0} after checkpoint reinstall; update NOT applied, IoT conversion will fail. Marking failure for DONE report." -f $cv.UBR)
+        try { Set-Content -Path (Join-Path $StateDir "upd-failed.marker") -Value ("19044.{0}" -f $cv.UBR) -Encoding ascii -Force } catch { }
+        return "NEXT"
+    }
+    Write-Log ("[UPD1V] WARNING: build 19044.{0} is below 19044.6093 after UPD1 reboot; checkpoint did not land. Reinstalling checkpoint once..." -f $cv.UBR)
+    return (Invoke-UpdateStage -Stage "UPD1V" -CheckpointOnly $true)
 }
 
 function Get-ActivationStatusText {
@@ -570,7 +599,11 @@ function Invoke-EditionStage {
             Write-Log "[EDITION] Already IoTEnterpriseS; nothing to do."
         } else {
             Write-Log "[EDITION] Converting EnterpriseS to IoTEnterpriseS (GVLK)..."
-            $o = & cscript.exe //nologo "$env:SystemRoot\System32\slmgr.vbs" /ipk KBN8V-HFGQ4-MGXVD-347P6-PDQGT 2>&1 | Out-String
+            # Section 93: GVLK differs per version. Win10 IoT
+            # Enterprise LTSC 2021 = QPM6N-...; Win11 = KBN8V-...
+            # The Win11 key on Win10 fails 0xC004E016.
+            $gvlk = if ($null -ne $cv -and [string]$cv.CurrentBuild -eq "19044") { "QPM6N-7J2WJ-P88HH-P3YRH-YY74H" } else { "KBN8V-HFGQ4-MGXVD-347P6-PDQGT" }
+            $o = & cscript.exe //nologo "$env:SystemRoot\System32\slmgr.vbs" /ipk $gvlk 2>&1 | Out-String
             Write-Log ("[EDITION] slmgr /ipk: {0}" -f ($o.Trim() -replace "\s+", " "))
             $after = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
             if ($after -match "IoTEnterpriseS") { Write-Log "[EDITION] Converted to IoTEnterpriseS." }
@@ -1034,7 +1067,12 @@ function Invoke-DoneStage {
     Write-Log ("[ACTIVATION] {0}" -f $activationText)
     $editionText = Get-EditionText
     Write-Log ("[EDITION] {0}" -f $editionText)
-    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. {3}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $editionText, $activationText) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
+    $updWarning = ""
+    if ((Test-Path (Join-Path $StateDir "upd-failed.marker")) -or ($editionText -notmatch "IoTEnterpriseS")) {
+        $updWarning = " WARNING: update not applied / not converted to IoTEnterpriseS; check first-boot log UPD1V/EDITION."
+        Write-Log ("[DONE]{0}" -f $updWarning)
+    }
+    try { Send-LineNotify -Text ("Reinstall done: {0} first-boot DONE ({1}). {2}. {3}.{4} Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $editionText, $activationText, $updWarning) } catch { Write-Log ("[LINE] WARNING: notify step failed: {0}" -f $_.Exception.Message) }
     # Section 86: delete line-notify.json after the DONE message.
     # It holds the LINE token; leaving it on DATA risks misuse if
     # the disk/machine changes hands. Next reinstall asks again
@@ -1148,6 +1186,8 @@ try {
         if ($stage -eq "LANG") { Invoke-LangStage }
         elseif ($stage -eq "FOD") { $result = Invoke-FodStage }
         elseif ($stage -eq "UPD1") { $result = Invoke-UpdateStage -Stage "UPD1" -CheckpointOnly $true }
+        elseif ($stage -eq "UPD1V") { $result = Invoke-CheckpointVerifyStage -Final $false }
+        elseif ($stage -eq "UPD1V2") { $result = Invoke-CheckpointVerifyStage -Final $true }
         elseif ($stage -eq "UPD2") { $result = Invoke-UpdateStage -Stage "UPD2" -CheckpointOnly $false }
         elseif ($stage -eq "UPD3") { $result = Invoke-UpdateStage -Stage "UPD3" -CheckpointOnly $false }
         elseif ($stage -eq "DRIVER") { Invoke-DriverStage }

@@ -899,3 +899,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - GUI 新增第三選項 Windows 11 LTSC 2024 (English)，傳 WINVER=11EN；prepare bat 對應英文 IoT ISO/映像名，download-updates 仍以 WinVer 11 查更新。trans.sh 快取三版分開：Win10 windows10.iso、Win11 繁中 windows.iso、Win11 英文 windows11-en.iso（size+SHA-256 釘版），want_variant 守門不跨版命中（§91 教訓）；寫入新快取時刪其他版 ISO，DATA 15GB 只留一版。
 - 英文不轉中文：unattend locale 由映像 Default Language 帶 en-US；first-boot-setup 以 system locale en-* 判英文版，LANG 跳過 zh-TW 語言包、FOD 跳過 zh-TW capabilities（NetFx3/SMB1 照跑）；first-boot-logon 英文版不設 zh-TW 清單/override/culture，地區台灣、時區 Taipei 照設。完成通知 §88 措辭共用。
 - 驗證：三種選擇 x 快取存在組合模擬 15 組全對（不跨版命中）；BOM/CRLF/括號平衡；跨檔名稱（11EN、ISO 檔名、映像名、windows11-en.iso）一致。未真機驗：英文輪 log 應見 want_variant=win11en、[LANG] English install、EDITION Already IoTEnterpriseS、介面英文。
+
+## §93 Win10 checkpoint 驗證/重試、空更新組擋 prepare、轉版金鑰分版（2026-12-29）
+
+- 根因：2026-12-28 Win10 輪 UPD1 checkpoint KB5062554 wusa 回 3010、重開後 build 仍 19044.1288（未套上），UPD2/UPD3 跳過、EDITION 失敗，默默交出 EnterpriseS。隔天手動重裝同一 msu 約 1 小時後 UBR 7725、重開 7943，轉 IoT 成功——msu 本身沒問題，流程缺驗證/重試，wusa timeout 1800s 也可能太短。另查出 EDITION 轉版金鑰寫死 Win11 的 KBN8V，Win10 應為 QPM6N（Win11 金鑰在 Win10 回 0xC004E016）。
+- 修法：first-boot 新增 UPD1V/UPD1V2 階段——checkpoint 重開後驗 UBR>=6093，沒上去重裝 checkpoint 一次再重開再驗，仍失敗寫 upd-failed.marker，DONE LINE 與完成對話框都明講「更新未套用、未轉 IoT」；wusa timeout 1800->7200s；完成通知 watcher 等待 6->12 小時。EDITION 金鑰依 build 分版（19044 用 QPM6N、其餘 KBN8V）。download-updates.ps1 Win10 更新組為空（下載失敗且無快取）改 exit 1，prepare 在破壞步驟前停下，不再印 ready。first-boot-logon：unlock-console CIM 註冊先設 Enabled、失敗 fallback schtasks onevent；Copy-UserInternationalSettingsToSystem 先查 cmdlet 存在（Win10 沒有）跳過不報 WARNING。
+- 驗證：結構檢查（括號平衡/BOM/CRLF/ASCII）、三變體流程模擬。未真機驗，下一輪 Win10 log 應見 [UPD1V] Checkpoint verified 與 EDITION Converted to IoTEnterpriseS。download-updates.ps1 在 kit 裡，kit 需重包。

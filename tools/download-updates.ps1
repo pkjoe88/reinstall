@@ -538,8 +538,14 @@ if ($null -eq $downloadedLabel) {
 }
 
 if (($null -eq $downloadedLabel) -and ($WinVer -eq "10")) {
-    Write-Log "[catalog] No Win10 update downloaded; first-boot will skip the update stage and Windows Update can catch up after install."
-    exit 0
+    # Section 93: an empty Win10 update set must fail prepare here,
+    # before anything destructive. Without checkpoint KB5062554 +
+    # latest, first-boot cannot update 19044.1288 or convert to
+    # IoTEnterpriseS; exiting 0 used to print "update is ready"
+    # and silently ship EnterpriseS (2026-12-28 live run).
+    Write-Host "[FAIL] No Win10 update set available (checkpoint KB5062554 + latest cumulative): download failed and no hash-verified cache on DATA."
+    Write-Host "[FAIL] Stopping before reinstall. Fix the network/download (see [catalog]/[cache] lines above), then run prepare again."
+    exit 1
 }
 if ($null -eq $downloadedLabel) {
     $failedRequired = @()

@@ -522,13 +522,23 @@ function Set-AutoLogonRegistry {
         try {
             $unlockAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -UnlockConsoleOnly"
             $unlockTrigger = New-CimInstance -ClassName MSFT_TaskEventTrigger -Namespace "Root/Microsoft/Windows/TaskScheduler" -ClientOnly
+            $unlockTrigger.Enabled = $true
             $unlockTrigger.Subscription = '<QueryList><Query Id="0" Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational"><Select Path="Microsoft-Windows-TerminalServices-LocalSessionManager/Operational">*[System[(EventID=24)]]</Select></Query></QueryList>'
             $unlockPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
             $unlockSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
             Register-ScheduledTask -TaskName "UnlockConsoleOnRdpDisconnect" -Action $unlockAction -Trigger $unlockTrigger -Principal $unlockPrincipal -Settings $unlockSettings -Force -ErrorAction Stop | Out-Null
             Write-Log "UnlockConsoleOnRdpDisconnect event task registered."
         } catch {
-            Write-Log ("WARNING: could not register unlock-console task: {0}" -f $_.Exception.Message)
+            # Section 93: CIM event-trigger registration failed on
+            # Win10 (Subscription property error, 2026-12-28 log).
+            # Fall back to schtasks onevent registration.
+            Write-Log ("WARNING: CIM unlock-console registration failed ({0}); trying schtasks fallback." -f $_.Exception.Message)
+            try {
+                $tr2 = "powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $taskScript -UnlockConsoleOnly"
+                & schtasks.exe /create /tn UnlockConsoleOnRdpDisconnect /tr $tr2 /sc onevent /ec "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational" /mo "*[System[(EventID=24)]]" /ru SYSTEM /rl highest /f | Out-Null
+                if ($LASTEXITCODE -eq 0) { Write-Log "UnlockConsoleOnRdpDisconnect registered via schtasks fallback." }
+                else { Write-Log ("WARNING: schtasks fallback exit code {0}; unlock-console task absent." -f $LASTEXITCODE) }
+            } catch { Write-Log ("WARNING: unlock-console fallback failed: {0}" -f $_.Exception.Message) }
         }
         # Section 51/52: no locking. Seen live 2026-12-17: the
         # console session was logged in as user but locked, so the
@@ -691,6 +701,13 @@ function Set-DisplayLanguageOverride {
 # (writes HKU\.DEFAULT); the RDP account is in Administrators
 # and UAC is off, and a failure is logged and skipped.
 function Copy-SettingsToWelcomeScreen {
+    # Section 93: cmdlet exists on Win11 only; Win10 log showed
+    # CommandNotFound. Skip cleanly there (zh-TW ISO welcome
+    # screen is already Chinese).
+    if (-not (Get-Command Copy-UserInternationalSettingsToSystem -ErrorAction SilentlyContinue)) {
+        Write-Log "Copy-UserInternationalSettingsToSystem not available on this Windows version; welcome-screen copy skipped."
+        return
+    }
     try {
         Copy-UserInternationalSettingsToSystem -WelcomeScreen $true -NewUser $true -ErrorAction Stop
         Write-Log "International settings copied to welcome screen and new users."
@@ -733,7 +750,7 @@ try {
     try { $acquired = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $acquired = $true } catch { $acquired = $false }
     if (-not $acquired) { exit 0 }
     if (Test-Path $MarkerFile) { exit 0 }
-    $deadline = (Get-Date).AddHours(6)
+    $deadline = (Get-Date).AddHours(12)
     $done = $false
     while ((Get-Date) -lt $deadline) {
         try {
@@ -760,6 +777,13 @@ try {
     $form.MinimizeBox = $false
     $label = New-Object System.Windows.Forms.Label
     $label.Text = "首次安裝已完成。`r`n重新啟動後會自動登入回桌面。"
+    try {
+        $editionId = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction Stop).EditionID
+        if ($editionId -ne "IoTEnterpriseS") {
+            $label.Text += "`r`n警告：更新未套用、尚未轉成 IoTEnterpriseS，請看 first-boot log。"
+            $form.Size = New-Object System.Drawing.Size(480, 250)
+        }
+    } catch { }
     $label.Location = New-Object System.Drawing.Point(20, 20)
     $label.Size = New-Object System.Drawing.Size(440, 70)
     $form.Controls.Add($label)
