@@ -1033,6 +1033,64 @@ function Install-MasSpareCopy {
         }
     }
 }
+function Install-DControlCopy {
+    # Section 102: user-supplied dControl.zip cached in DATA\cache\
+    # by prepare (download-mas.ps1). Place it at D:\dControl\ after
+    # MYDATA exists, same rules as MAS: best-effort, log only,
+    # never executed here.
+    $target = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+    if ($null -eq $target) { Write-Log "[dControl] No D: volume; spare copy skipped."; return }
+    if ($target.FileSystemLabel -eq $DataLabel) { Write-Log "[dControl] WARNING: D: is REINSTALL-DATA; spare copy skipped."; return }
+    if (("D:\") -eq $env:SystemDrive) { Write-Log "[dControl] WARNING: D: is the system drive; spare copy skipped."; return }
+    if ($target.SizeRemaining -lt 50MB) { Write-Log ("[dControl] WARNING: D: has only {0} bytes free; spare copy skipped." -f $target.SizeRemaining); return }
+    $dataVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $dataVol) { Write-Log "[dControl] No REINSTALL-DATA partition; spare copy skipped."; return }
+    $tempLetter = $null
+    $dataPart = $null
+    try {
+        if ($null -ne $dataVol.DriveLetter) {
+            $zipPath = ("{0}:\cache\dControl.zip" -f $dataVol.DriveLetter)
+        } else {
+            $used = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
+            foreach ($cand in @("X","Y","Z","W","V","U","T","S","R","Q","P","O","N","M","L","K","J","I","H","G","F","E")) {
+                if ($used -notcontains $cand) { $tempLetter = $cand; break }
+            }
+            if ($null -eq $tempLetter) { throw "no free drive letter for DATA" }
+            $dataPart = Get-Partition -Volume $dataVol -ErrorAction Stop
+            Add-PartitionAccessPath -InputObject $dataPart -AccessPath ("{0}:\" -f $tempLetter) -ErrorAction Stop
+            $zipPath = ("{0}:\cache\dControl.zip" -f $tempLetter)
+        }
+        if (-not (Test-Path $zipPath)) {
+            Write-Log ("[dControl] No cached zip at {0}; spare copy skipped." -f $zipPath)
+            return
+        }
+        $destDir = "D:\dControl"
+        $stageDir = "C:\.dcontrol-staging"
+        try {
+            if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction Stop }
+            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+            Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force -ErrorAction Stop
+            if (-not (Test-Path (Join-Path $stageDir "dControl.exe"))) { throw "extracted zip is missing dControl.exe (Defender may have removed it)" }
+            if (Test-Path $destDir) { Remove-Item $destDir -Recurse -Force -ErrorAction Stop }
+            Move-Item $stageDir $destDir -ErrorAction Stop
+            Write-Log ("[dControl] Spare copy placed at {0} (dControl.exe verified)." -f $destDir)
+        } catch {
+            Write-Log ("[dControl] WARNING: placing the spare copy failed: {0}" -f $_.Exception.Message)
+            try { if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+        }
+    } catch {
+        Write-Log ("[dControl] WARNING: spare copy step failed: {0}" -f $_.Exception.Message)
+    } finally {
+        if (($null -ne $tempLetter) -and ($null -ne $dataPart)) {
+            try {
+                Remove-PartitionAccessPath -InputObject $dataPart -AccessPath ("{0}:\" -f $tempLetter) -ErrorAction Stop
+                Write-Log ("[dControl] Temporary DATA letter {0}: removed (hidden again)." -f $tempLetter)
+            } catch {
+                Write-Log ("[dControl] WARNING: could not remove temporary DATA letter {0}: {1}" -f $tempLetter, $_.Exception.Message)
+            }
+        }
+    }
+}
 function Install-CloseRdpScript {
     # Section 90: after D: MYDATA exists, drop close-rdp-3389.bat
     # on D: for the user to run himself when he no longer needs
@@ -1174,6 +1232,8 @@ function Invoke-DoneStage {
     # Section 89: place the MAS spare copy on D: only now that
     # D: MYDATA exists (see Install-MasSpareCopy).
     try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
+    # Section 102: dControl spare copy on D:, same rules as MAS.
+    try { Install-DControlCopy } catch { Write-Log ("[dControl] WARNING: spare copy step failed: {0}" -f $_.Exception.Message) }
     # Section 90: drop close-rdp-3389.bat on D: for the user to
     # run himself after setup (see Install-CloseRdpScript).
     try { Install-CloseRdpScript } catch { Write-Log ("[RDP] WARNING: close-rdp script step failed: {0}" -f $_.Exception.Message) }

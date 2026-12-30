@@ -249,12 +249,17 @@ try {
             Fail ("REINSTALL-DATA exists on disk {0}, but the system disk is {1}. This script only uses DATA on the system disk; move it or delete it and re-run." -f $dataPart.DiskNumber, $disk.Number)
         }
         $dataStart = Get-MiB $dataPart.Offset
+        $dataSizeExistingMiB = Get-MiB $dataPart.Size
         $allParts = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.Type -ne "Reserved" } | Sort-Object Offset)
         $maxOffset = ($allParts | Measure-Object -Property Offset -Maximum).Maximum
         if ($dataPart.Offset -ne $maxOffset) {
             Fail ("REINSTALL-DATA ({0}:) is not the last partition on the disk. The reinstall refuses a disk where DATA is not last. Delete it or move it to the end first." -f $dataVol.DriveLetter)
         }
-        if ([Math]::Abs($dataStart - $dataTargetStartMiB) -gt 32) {
+        # Section 102: start alone is not enough. A DATA built by
+        # the old fresh-create path could start near the OS and
+        # fill the rest of the disk (98 GB seen 2026-12-30); size
+        # must also be the fixed 20 GB or it is rebuilt here.
+        if (([Math]::Abs($dataStart - $dataTargetStartMiB) -gt 32) -or ([Math]::Abs($dataSizeExistingMiB - 20480) -gt 32)) {
             # Section 68: DATA was built for a smaller OS size and
             # the chosen OS size is not negotiable (140 is not a
             # fixed value). Rebuild DATA at the right start instead
@@ -266,7 +271,7 @@ try {
             }
             $stashDir = "C:\prepare-data-stash"
             $dataRootOld = ("{0}:\" -f $dataVol.DriveLetter)
-            Write-Host ("      DATA starts at {0} MiB, target is {1} MiB (section 99: DATA is fixed 20 GB; an existing 15 GB DATA is rebuilt here with caches stashed on C: and restored). Rebuilding..." -f $dataStart, $dataTargetStartMiB)
+            Write-Host ("      DATA starts at {0} MiB and is {1} MiB, target is start {2} MiB size 20480 MiB (section 99/102: DATA is fixed 20 GB at the disk tail; a 15 GB or oversized DATA is rebuilt here with caches stashed on C: and restored). Rebuilding..." -f $dataStart, $dataSizeExistingMiB, $dataTargetStartMiB)
             # Section 100: purge other-variant caches first, then
             # prove the stash fits on C: before copying anything.
             Remove-OtherVariantCache $dataRootOld $Variant
@@ -392,7 +397,7 @@ try {
             if (($null -eq $checkVol) -or ($checkVol.DriveLetter -ne $last.DriveLetter)) {
                 Fail ("Relabelling {0}: as REINSTALL-DATA did not take effect." -f $last.DriveLetter)
             }
-            if ($lastStartMiB -lt $dataStartMiB) {
+            if (([Math]::Abs($lastStartMiB - $dataTargetStartMiB) -gt 32) -or ([Math]::Abs(($lastEndMiB - $lastStartMiB) - 20480) -gt 32)) {
                 # Label is fixed now; the existing-DATA path above
                 # rebuilds DATA at the right start on the next run.
                 # To keep this a single run, fall through is not
@@ -453,13 +458,20 @@ try {
             Restore-StashIfAny ("{0}:\" -f $checkVol.DriveLetter)
             Write-Host ""
             Write-Host "DONE. REINSTALL-DATA partition is ready:"
-            Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $freeStartMiB, $dataSizeMiB, $disk.Number)
+            Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $freeStartMiB, (Get-MiB $sizeBytes), $disk.Number)
             Write-Host "  Driver backup and .msu download will use this partition."
             exit 0
         }
     }
 
-    $targetOffsetMiB = $dataStartMiB
+    # Section 102: DATA is fixed 20 GB at the disk tail on every
+    # path. The old code targeted $dataStartMiB (OS + installer)
+    # here and created with maximum size, so after a failed
+    # rebuild left only C: on the disk, DATA filled everything
+    # after the installer space (98.3 GB on a 240 GB disk,
+    # 2026-12-30). Target the tail start; preserve mode below
+    # is the only override, and size is capped further down.
+    $targetOffsetMiB = $dataTargetStartMiB
     if ($PreserveLast) {
         # Preserve mode: never shrink, delete, or relabel the last
         # partition. DATA is only created in the unallocated space after
@@ -509,6 +521,18 @@ try {
         if ($usedMiB -gt 100) {
             Fail ("The last partition ({0}:) starts at {1} MiB (inside the DATA region) and holds {2} MiB of data. Delete it first if the data is not needed, or relabel it as REINSTALL-DATA by hand (Disk Management, or Set-Volume -DriveLetter {0} -NewFileSystemLabel REINSTALL-DATA), then re-run this script." -f $last.DriveLetter, $lastStartMiB, $usedMiB)
         }
+        if (([Math]::Abs($lastStartMiB - $dataTargetStartMiB) -gt 32) -or ([Math]::Abs(($lastEndMiB - $lastStartMiB) - 20480) -gt 32)) {
+            # Section 102: empty but wrong place/size (e.g. fills
+            # the disk). Delete it and let the create below build
+            # the fixed 20 GB tail DATA in this same run.
+            Write-Host ("      {0}: is empty but starts at {1} MiB and is {2} MiB, not the fixed 20 GB tail DATA. Deleting it and creating DATA fresh..." -f $last.DriveLetter, $lastStartMiB, ($lastEndMiB - $lastStartMiB))
+            try {
+                Remove-Partition -DriveLetter $last.DriveLetter -Confirm:$false -ErrorAction Stop
+            } catch {
+                Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
+            }
+            $targetOffsetMiB = $dataTargetStartMiB
+        } else {
         Write-Host ("      {0}: is empty ({1} MiB used). Relabelling it as REINSTALL-DATA..." -f $last.DriveLetter, $usedMiB)
         Set-Volume -DriveLetter $last.DriveLetter -NewFileSystemLabel $DataLabel -ErrorAction Stop
         $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
@@ -520,6 +544,7 @@ try {
         Write-Host ("  {0}:  starts at {1} MiB, last partition on disk {2} (relabelled, was empty)." -f $checkVol.DriveLetter, $lastStartMiB, $disk.Number)
         Write-Host "  Driver backup and .msu download will use this partition."
         exit 0
+        }
     } elseif ($lastEndMiB -gt $dataStartMiB) {
         $vol = Get-Volume -DriveLetter $last.DriveLetter -ErrorAction Stop
         $usedBytes = $vol.Size - $vol.SizeRemaining
@@ -560,29 +585,23 @@ try {
                 Fail ("Shrink did not free enough space: {0}: still ends at {1} MiB, DATA must start at or after {2} MiB. Free more space or create DATA in Disk Management." -f $last.DriveLetter, $lastEndMiB, $dataStartMiB)
             }
             Write-Host ("      Shrink done. {0}: now ends at {1} MiB." -f $last.DriveLetter, $lastEndMiB)
-            if ($lastEndMiB -lt $dataStartMiB) {
-                $targetOffsetMiB = $dataStartMiB
-            } else {
-                $targetOffsetMiB = $lastEndMiB
-            }
+            $targetOffsetMiB = [Math]::Max($dataTargetStartMiB, $lastEndMiB)
         }
     } else {
         Write-Host ("[5/6] No shrink needed: the last partition already ends at {0} MiB." -f $lastEndMiB)
-        if ($lastEndMiB -lt $dataStartMiB) {
-            $targetOffsetMiB = $dataStartMiB
-        } else {
-            $targetOffsetMiB = $lastEndMiB
-        }
+        $targetOffsetMiB = [Math]::Max($dataTargetStartMiB, $lastEndMiB)
     }
 
-    $dataSizeMiB = $diskTotalMiB - $targetOffsetMiB
+    $dataSizeMiB = [Math]::Min(20480, ($diskTotalMiB - $targetOffsetMiB))
     if ($dataSizeMiB -lt $DataMinMiB) {
         Fail ("Not enough space left for DATA: only {0} MiB from {1} MiB to the end of the disk (minimum 1 GB). Choose a smaller OS size." -f $dataSizeMiB, $targetOffsetMiB)
     }
 
-    Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $targetOffsetMiB, $dataSizeMiB)
+    Write-Host ("[6/6] Creating REINSTALL-DATA at {0} MiB, fixed size {1} MiB (section 102)..." -f $targetOffsetMiB, $dataSizeMiB)
     $offsetBytes = [long]$targetOffsetMiB * 1MB
-    $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -UseMaximumSize -AssignDriveLetter -ErrorAction Stop
+    $availBytes = [long]$disk.Size - $offsetBytes - 1MB
+    $sizeBytes = [Math]::Min([long]20GB, $availBytes)
+    $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
     $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
     $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
     if ($null -eq $checkVol) {
@@ -598,7 +617,7 @@ try {
     Restore-StashIfAny ("{0}:\" -f $checkVol.DriveLetter)
     Write-Host ""
     Write-Host "DONE. REINSTALL-DATA partition is ready:"
-    Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $targetOffsetMiB, $dataSizeMiB, $disk.Number)
+    Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $targetOffsetMiB, (Get-MiB $sizeBytes), $disk.Number)
     Write-Host "  Driver backup and .msu download will use this partition."
     exit 0
 } catch {

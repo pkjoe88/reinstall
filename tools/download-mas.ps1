@@ -78,11 +78,35 @@ function Test-MasZip {
     }
 }
 
+# Section 102: the user-supplied dControl.zip rides in the kit
+# next to this script (never in the GitHub repo). Cache it into
+# DATA\cache\ like MAS so first-boot can place it at D:\dControl\.
+# Best-effort: missing zip logs and never blocks prepare. It is
+# never executed here.
+function Copy-DControlZip {
+    param([string]$Drive)
+    try {
+        $src = Join-Path $PSScriptRoot "dControl.zip"
+        if (-not (Test-Path $src)) {
+            Write-Log "[dControl] No dControl.zip next to this script in the kit; spare copy skipped."
+            return
+        }
+        $cacheDir = ("{0}:\{1}" -f $Drive, $CacheDirName)
+        if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null }
+        $dest = Join-Path $cacheDir "dControl.zip"
+        Copy-Item $src $dest -Force -ErrorAction Stop
+        Write-Log ("[dControl] Cached {0} ({1} bytes). first-boot will extract it to D:\dControl\." -f $dest, (Get-Item $dest).Length)
+    } catch {
+        Write-Log ("[dControl] WARNING: caching dControl.zip failed: {0}" -f $_.Exception.Message)
+    }
+}
+
 $drive = Get-DataDrive
 if ($null -eq $drive) {
     Write-Log "WARNING: no REINSTALL-DATA partition found; MAS spare copy skipped. The reinstall can continue."
     exit 0
 }
+Copy-DControlZip $drive
 $cacheDir = ("{0}:\{1}" -f $drive, $CacheDirName)
 $zipPath = Join-Path $cacheDir $ZipName
 $tmpPath = $zipPath + ".tmp"

@@ -950,3 +950,10 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - Win7 真機 log：DATA rebuild 在碟尾 offset 用恰好 20GB 建分區，磁碟大小 floor 到 MiB 後超出實碟尾不到 1MiB，New-Partition 報 Not enough available capacity。改以實碟剩餘 bytes-1MiB 為上限（rebuild 與 fresh create 兩處）。
 - stash 前先依 -Variant 清其他版本快取（§96 原則延伸到 rebuild）、先算保留量 vs C: 可用空間、不足明確報差額且不刪 DATA；失敗殘留 C:\prepare-data-stash 下次重跑自動還原。prepare 傳 -Variant WIN%WINVER%。
 - 未真機驗。
+
+## §102 DATA 被建到 98GB 修復＋dControl 放 D 槽（2026-12-30）
+
+- 根因（阿達截圖：240GB 碟、C 119GB、E REINSTALL-DATA 98.3GB）：build-data-partition 第三條建立路徑（無 DATA、最後分區是 C: 時的 shrink/no-shrink 路徑）target 用 $dataStartMiB（OS+installer 起點）並以 maximum size 建立，§100 只修了 rebuild 與 §63 兩處、漏了這條；§100 那輪 rebuild 失敗刪掉 DATA 後重跑，正好走這條，DATA 填滿 installer 後全部空間。
+- 修法：所有路徑 DATA 固定碟尾 20GB——final create target 改 $dataTargetStartMiB、size=min(20GB, 實碟剩餘-1MiB)；既有 DATA 驗證加大小檢查（起點或大小偏離 20GB 超過 32MiB 就 rebuild，stash 快取保留），98GB 那台重跑自動重建回 20GB；marker/empty relabel 路徑同樣驗起點+大小，空分區位置大小不對就刪掉同輪重建。preserve 路徑 size 同樣封頂 20GB。
+- dControl（阿達提供 dControl.zip 457,986 bytes，Win10/Win11 主線、比照 MAS）：zip 只進主線 kit tools\ 與 DATA\cache\，不推 GitHub；prepare Step 4b download-mas.ps1 順帶複製進 DATA\cache\dControl.zip，first-boot DONE 在 MYDATA 建好後解壓到 D:\dControl\、驗 dControl.exe，失敗 log 不擋、絕不自動執行。stash cache\ 整包保留、清其他版本快取不刪它。Win7 不放。
+- 未真機驗。
