@@ -971,3 +971,7 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - 根因：build-data-partition 第三條建立路徑 target 用 OS+installer 起點並以 maximum size 建立，§100 漏修這條；rebuild 失敗刪掉 DATA 後重跑走這條，DATA 填滿剩餘空間（240GB 碟上 98.3GB）。
 - 修法：所有路徑 DATA 固定碟尾 20GB，final create target 改碟尾起點、size 封頂 20GB；既有 DATA 加大小檢查，偏離就 rebuild（stash 快取保留，含 HEU zip、drivers、win7 更新），98GB 那台重跑自動重建回 20GB；relabel 路徑同驗起點+大小。
 - 未真機驗。
+
+## §103 DATA 建立容量失敗重試＋只動 OS 碟（2026-12-30）
+- 同主線 §103：三條建立路徑統一 New-DataPartition，byte 精算留餘量、刷新後查 LargestFreeExtent 封頂、失敗重試一次；系統碟以 C: 為準 log 證據，其他碟不動。
+- 未真機驗。
