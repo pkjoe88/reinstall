@@ -953,6 +953,38 @@ function Invoke-EarlyLineNotify {
     }
 }
 
+function Resolve-DriveLetterD {
+    # Section 104: D: must end up as MYDATA on the OS disk. After
+    # prepare deletes the old MYDATA/DATA on the OS disk, Windows
+    # can hand D: to a partition on ANOTHER disk (real machine
+    # 2026-12-30: second disk was E:, became D:). Move such a
+    # partition to the next free letter (E..Z, skipping letters in
+    # use incl. DATA's current letter). Letter only; data on the
+    # other disk is never touched. Returns $true when D: is free
+    # or already MYDATA on the OS disk.
+    param([int]$SysDisk)
+    $dVol = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+    if ($null -eq $dVol) { return $true }
+    $dPart = Get-Partition -DriveLetter D -ErrorAction SilentlyContinue
+    if (($null -ne $dPart) -and ($dPart.DiskNumber -eq $SysDisk) -and ($dVol.FileSystemLabel -eq "MYDATA")) {
+        Write-Log "[DONE] Section 104: D: is already MYDATA on the OS disk."
+        return $true
+    }
+    $used = @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
+    $newLetter = $null
+    foreach ($cand in @("E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z")) {
+        if ($used -notcontains $cand) { $newLetter = $cand; break }
+    }
+    if ($null -eq $newLetter) {
+        Write-Log "[DONE] WARNING: Section 104: D: is taken and no free letter E-Z to move it to; MYDATA may fail."
+        return $false
+    }
+    $where = if ($null -ne $dPart) { "disk {0} partition {1}" -f $dPart.DiskNumber, $dPart.PartitionNumber } else { "unknown disk" }
+    Set-Partition -DriveLetter D -NewDriveLetter $newLetter -ErrorAction Stop
+    Write-Log ("[DONE] Section 104: D: was '{0}' on {1} (not MYDATA on OS disk {2}); moved letter D: -> {3}: (letter only, data untouched) so MYDATA can take D:." -f $dVol.FileSystemLabel, $where, $SysDisk, $newLetter)
+    return $true
+}
+
 function Install-MasSpareCopy {
     # Section 89: run AFTER D: MYDATA is created. Before that, D: is
     # the installer partition or DATA itself, so earlier sections
@@ -966,8 +998,8 @@ function Install-MasSpareCopy {
         Write-Log "[MAS] No D: volume (MYDATA not created); spare copy skipped."
         return
     }
-    if ($target.FileSystemLabel -eq $DataLabel) {
-        Write-Log "[MAS] WARNING: D: is the REINSTALL-DATA partition; spare copy skipped."
+    if ($target.FileSystemLabel -ne "MYDATA") {
+        Write-Log ("[MAS] WARNING: D: label is '{0}', not MYDATA (section 104); spare copy skipped." -f $target.FileSystemLabel)
         return
     }
     if (("D:") -eq $env:SystemDrive) {
@@ -1040,7 +1072,7 @@ function Install-DControlCopy {
     # never executed here.
     $target = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
     if ($null -eq $target) { Write-Log "[dControl] No D: volume; spare copy skipped."; return }
-    if ($target.FileSystemLabel -eq $DataLabel) { Write-Log "[dControl] WARNING: D: is REINSTALL-DATA; spare copy skipped."; return }
+    if ($target.FileSystemLabel -ne "MYDATA") { Write-Log ("[dControl] WARNING: D: label is '{0}', not MYDATA (section 104); spare copy skipped." -f $target.FileSystemLabel); return }
     if (("D:\") -eq $env:SystemDrive) { Write-Log "[dControl] WARNING: D: is the system drive; spare copy skipped."; return }
     if ($target.SizeRemaining -lt 50MB) { Write-Log ("[dControl] WARNING: D: has only {0} bytes free; spare copy skipped." -f $target.SizeRemaining); return }
     $dataVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1102,8 +1134,8 @@ function Install-CloseRdpScript {
         Write-Log "[RDP] No D: volume (MYDATA not created); close-rdp script skipped."
         return
     }
-    if ($target.FileSystemLabel -eq $DataLabel) {
-        Write-Log "[RDP] WARNING: D: is the REINSTALL-DATA partition; close-rdp script skipped."
+    if ($target.FileSystemLabel -ne "MYDATA") {
+        Write-Log ("[RDP] WARNING: D: label is '{0}', not MYDATA (section 104); close-rdp script skipped." -f $target.FileSystemLabel)
         return
     }
     if (("D:") -eq $env:SystemDrive) {
@@ -1218,11 +1250,22 @@ function Invoke-DoneStage {
                 Write-Log ("[DONE] Installer partition {0} deleted before MYDATA creation." -f $instVol.FileSystemLabel)
             }
         }
+        [void](Resolve-DriveLetterD -SysDisk $sysDisk)
         $diskObj = Get-Disk -Number $sysDisk -ErrorAction Stop
-        if ($diskObj.LargestFreeExtent -gt 1GB) {
+        $existingMy = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+        if (($null -ne $existingMy) -and ($existingMy.FileSystemLabel -eq "MYDATA")) {
+            Write-Log "[DONE] D: MYDATA already exists; creation skipped."
+        } elseif ($diskObj.LargestFreeExtent -gt 1GB) {
             $myPart = New-Partition -DiskNumber $sysDisk -UseMaximumSize -DriveLetter D -ErrorAction Stop
             $myPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel "MYDATA" -Confirm:$false -Force -ErrorAction Stop | Out-Null
             Write-Log "[DONE] D: MYDATA created in the middle space."
+            $verifyVol = Get-Volume -DriveLetter D -ErrorAction SilentlyContinue
+            $verifyPart = Get-Partition -DriveLetter D -ErrorAction SilentlyContinue
+            if (($null -ne $verifyVol) -and ($verifyVol.FileSystemLabel -eq "MYDATA") -and ($null -ne $verifyPart) -and ($verifyPart.DiskNumber -eq $sysDisk)) {
+                Write-Log ("[DONE] Section 104 verified: D: MYDATA is on OS disk {0}." -f $sysDisk)
+            } else {
+                Write-Log "[DONE] WARNING: Section 104 verify failed: D: is not MYDATA on the OS disk."
+            }
         } else {
             Write-Log "[DONE] No middle space for MYDATA; skipped."
         }

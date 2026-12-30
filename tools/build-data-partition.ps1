@@ -199,7 +199,29 @@ function New-DataPartition([int]$DiskNumber, [long]$OffsetBytes) {
     }
 }
 
+
+function Write-LetterMap {
+    # Section 104: log every drive letter with its disk so letter
+    # reshuffles after deleting old MYDATA/DATA are visible (a
+    # partition on another disk can inherit D:; first-boot moves
+    # it aside before creating MYDATA). Read-only.
+    param([string]$When)
+    try {
+        $parts = @(Get-Partition -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Sort-Object DriveLetter)
+        $items = @()
+        foreach ($pp in $parts) {
+            $vol = Get-Volume -DriveLetter $pp.DriveLetter -ErrorAction SilentlyContinue
+            $label = if ($null -ne $vol) { $vol.FileSystemLabel } else { "?" }
+            $items += ("{0}:=disk{1}/part{2} '{3}'" -f $pp.DriveLetter, $pp.DiskNumber, $pp.PartitionNumber, $label)
+        }
+        Write-Host ("      Section 104 letter map ({0}): {1}" -f $When, ($items -join "; "))
+    } catch {
+        Write-Host ("      Section 104 letter map ({0}) failed: {1}" -f $When, $_.Exception.Message)
+    }
+}
+
 try {
+    Write-LetterMap "prepare start"
     Write-Host "[1/6] Checking administrator rights..."
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -359,6 +381,7 @@ try {
                 Fail ("Stashed caches are {0} MiB and will not fit the fixed 20 GB REINSTALL-DATA. DATA was not deleted; caches are also stashed in C:\prepare-data-stash. Keep only one version cache on DATA and re-run." -f (Get-MiB ([long]$stashBytes)))
             }
             Remove-Partition -DriveLetter $dataVol.DriveLetter -Confirm:$false -ErrorAction Stop
+            Write-LetterMap "after delete (section 104: watch for D: moving to another disk)"
             $offsetBytes = [long]$dataTargetStartMiB * 1MB
             # Section 100: disk size is floored to MiB above, so
             # offset + exactly 20 GB can overshoot the real disk
@@ -469,6 +492,7 @@ try {
             Write-Host ("[5/6] Preserve is off and {0}: is not DATA. Deleting {0}: (starts {1} MiB, ends {2} MiB) and creating DATA fresh..." -f $last.DriveLetter, $lastStartMiB, $lastEndMiB)
             try {
                 Remove-Partition -DriveLetter $last.DriveLetter -Confirm:$false -ErrorAction Stop
+                Write-LetterMap "after delete (section 104: watch for D: moving to another disk)"
             } catch {
                 Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
             }
@@ -570,6 +594,7 @@ try {
             Write-Host ("      {0}: is empty but starts at {1} MiB and is {2} MiB, not the fixed 20 GB tail DATA. Deleting it and creating DATA fresh..." -f $last.DriveLetter, $lastStartMiB, ($lastEndMiB - $lastStartMiB))
             try {
                 Remove-Partition -DriveLetter $last.DriveLetter -Confirm:$false -ErrorAction Stop
+                Write-LetterMap "after delete (section 104: watch for D: moving to another disk)"
             } catch {
                 Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
             }
@@ -600,6 +625,7 @@ try {
             Write-Host ("[5/6] The last partition ({0}:) is empty ({1} MiB used). Deleting it instead of shrinking it to a stub..." -f $last.DriveLetter, $usedMiB)
             try {
                 Remove-Partition -DriveLetter $last.DriveLetter -Confirm:$false -ErrorAction Stop
+                Write-LetterMap "after delete (section 104: watch for D: moving to another disk)"
             } catch {
                 Fail ("Remove-Partition on {0}: failed: {1}." -f $last.DriveLetter, $_.Exception.Message)
             }
