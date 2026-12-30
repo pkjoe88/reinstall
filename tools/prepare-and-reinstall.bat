@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
 REM prepare-and-reinstall.bat
 REM One-click prepare and reinstall for Windows 11 Enterprise LTSC 2024 (zh-TW, converted to IoTEnterpriseS in first-boot).
