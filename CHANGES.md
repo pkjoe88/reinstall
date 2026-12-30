@@ -965,3 +965,9 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - zip 只放進 win7 kit 的 tools\ 與 DATA\cache\，不推上 GitHub 公開 repo（fork 只推腳本邏輯）。prepare Step 4b 的 download-mas.ps1 順帶把 kit 內的 zip 複製到 DATA\cache\HEU_KMS_Activator.zip；找不到 zip 就 log 跳過、不擋流程。DATA rebuild stash 的 cache\ 整包保留、§100 清其他版本快取的 pattern（windows*.iso／windows10/11 .msu）不會刪到它。
 - first-boot-win7 DONE 階段在 D: MYDATA 建好後、DATA 隱藏前，用 Shell.Application COM 解壓（Win7 無 Expand-Archive）到 D:\HEU_KMS_Activator\，驗 exe 存在；失敗 log 不擋 DONE，絕不自動執行。
 - 未真機驗：下一輪 prepare 應見 [HEU] Cached...，first-boot log 應見 [HEU] Copy placed at D:\HEU_KMS_Activator。
+
+## §102 DATA 被建到 98GB 修復（2026-12-30，win7 分支）
+
+- 根因：build-data-partition 第三條建立路徑 target 用 OS+installer 起點並以 maximum size 建立，§100 漏修這條；rebuild 失敗刪掉 DATA 後重跑走這條，DATA 填滿剩餘空間（240GB 碟上 98.3GB）。
+- 修法：所有路徑 DATA 固定碟尾 20GB，final create target 改碟尾起點、size 封頂 20GB；既有 DATA 加大小檢查，偏離就 rebuild（stash 快取保留，含 HEU zip、drivers、win7 更新），98GB 那台重跑自動重建回 20GB；relabel 路徑同驗起點+大小。
+- 未真機驗。
