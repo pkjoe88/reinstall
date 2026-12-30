@@ -156,6 +156,49 @@ function Restore-StashIfAny([string]$DataRoot) {
     Write-Host "      Leftover stash restored and cleared."
 }
 
+# Section 103: create DATA with byte-exact tail margin and one
+# retry. The 2026-12-30 log deleted E: then New-Partition at
+# 208456 MiB size ~20479 MiB failed "Not enough available
+# capacity" even though offset+size was 1 MiB short of the disk
+# end: the storage stack had not refreshed after the delete, or
+# LargestFreeExtent was smaller than the computed tail. Refresh,
+# log the real LargestFreeExtent, cap size to it (MiB-aligned
+# down), and retry once. Only ever called with the system disk
+# (the disk holding C:); other disks are never touched.
+function New-DataPartition([int]$DiskNumber, [long]$OffsetBytes) {
+    $diskNow = Get-Disk -Number $DiskNumber -ErrorAction Stop
+    $availBytes = [long]$diskNow.Size - $OffsetBytes - 1MB
+    $sizeBytes = [Math]::Min([long]20GB, $availBytes)
+    # MiB-align down so offset+size never tops the disk end.
+    $sizeBytes = [long]([math]::Floor($sizeBytes / 1MB) * 1MB)
+    if ($sizeBytes -lt 1GB) {
+        Fail ("DATA size computed as {0} MiB at offset {1} MiB on disk {2}; too small. Disk size {3} bytes." -f (Get-MiB $sizeBytes), (Get-MiB $OffsetBytes), $DiskNumber, $diskNow.Size)
+    }
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try { Update-HostStorageCache -ErrorAction SilentlyContinue } catch { }
+        Start-Sleep -Seconds 2
+        $diskNow = Get-Disk -Number $DiskNumber -ErrorAction Stop
+        $largest = [long]$diskNow.LargestFreeExtent
+        Write-Host ("      Section 103: create attempt {0}: offset {1} MiB, size {2} MiB, LargestFreeExtent {3} MiB, disk {4} bytes." -f $attempt, (Get-MiB $OffsetBytes), (Get-MiB $sizeBytes), (Get-MiB $largest), $diskNow.Size)
+        if (($largest -gt 0) -and ($sizeBytes -gt $largest)) {
+            $capped = [long]([math]::Floor($largest / 1MB) * 1MB)
+            if ($capped -ge 1GB) {
+                Write-Host ("      Section 103: capping DATA size to LargestFreeExtent: {0} MiB." -f (Get-MiB $capped))
+                $sizeBytes = $capped
+            }
+        }
+        try {
+            $part = New-Partition -DiskNumber $DiskNumber -Offset $OffsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
+            return @{ Partition = $part; SizeBytes = $sizeBytes }
+        } catch {
+            Write-Host ("      Section 103: New-Partition attempt {0} failed: {1}" -f $attempt, $_.Exception.Message)
+            if ($attempt -eq 2) { throw }
+            # Shrink by 2 MiB and retry once after refresh.
+            $sizeBytes = $sizeBytes - 2MB
+        }
+    }
+}
+
 try {
     Write-Host "[1/6] Checking administrator rights..."
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -208,7 +251,7 @@ try {
     # Win11 cache set alone needs over 9.3 GiB before fod/driver/
     # MAS. 20 GB holds one version set with margin.
     $dataTargetStartMiB = $diskTotalMiB - 20480
-    Write-Host ("      System disk: number {0}, {1}, {2} MiB total." -f $disk.Number, $disk.PartitionStyle, $diskTotalMiB)
+    Write-Host ("      System disk: number {0}, {1}, {2} MiB total (section 103: C: partition {3} is on disk {4}; only this disk is touched, other disks are never modified)." -f $disk.Number, $disk.PartitionStyle, $diskTotalMiB, $sysPart.PartitionNumber, $sysPart.DiskNumber)
     Write-Host ("      OS size: {0} GB ({1} MiB). DATA must start at or after {2} MiB." -f $OsSizeGb, $osMiB, $dataStartMiB)
 
     if (($dataStartMiB + $DataMinMiB) -gt $diskTotalMiB) {
@@ -322,10 +365,9 @@ try {
             # end by under 1 MiB and New-Partition fails with
             # "Not enough available capacity" (2026-12-30 log).
             # Size to the real remaining bytes minus 1 MiB.
-            $availBytes = [long]$disk.Size - $offsetBytes - 1MB
-            $sizeBytes = [Math]::Min([long]20GB, $availBytes)
-            Write-Host ("      Creating DATA at {0} MiB, size {1} MiB (disk {2} MiB total)." -f $dataTargetStartMiB, (Get-MiB $sizeBytes), $diskTotalMiB)
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
+            Write-Host ("      Creating DATA at {0} MiB (disk {1} MiB total)." -f $dataTargetStartMiB, $diskTotalMiB)
+            $created = New-DataPartition $disk.Number $offsetBytes
+            $newPart = $created.Partition; $sizeBytes = $created.SizeBytes
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {
@@ -374,7 +416,8 @@ try {
     $last = $parts | Select-Object -Last 1
     $lastStartMiB = Get-MiB $last.Offset
     $lastEndMiB = Get-MiB ($last.Offset + $last.Size)
-    Write-Host ("      Last partition: number {0}, offset {1} MiB, ends {2} MiB, drive letter {3}." -f $last.PartitionNumber, $lastStartMiB, $lastEndMiB, $last.DriveLetter)
+    Write-Host ("      Last partition: number {0}, offset {1} MiB, ends {2} MiB, drive letter {3} (disk {4})." -f $last.PartitionNumber, $lastStartMiB, $lastEndMiB, $last.DriveLetter, $last.DiskNumber)
+    if ($last.DiskNumber -ne $disk.Number) { Fail ("Last partition is on disk {0}, not the system disk {1}; refusing to touch another disk." -f $last.DiskNumber, $disk.Number) }
 
     if ([string]::IsNullOrEmpty($last.DriveLetter)) {
         Fail ("The last partition on the disk (number {0}) has no drive letter (system or recovery partition). This script does not delete system partitions. Remove it manually first, or create DATA in Disk Management." -f $last.PartitionNumber)
@@ -447,9 +490,8 @@ try {
             Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $freeStartMiB, $dataSizeMiB)
             $offsetBytes = [long]$freeStartMiB * 1MB
             # Section 100: same exact-fit capacity fix as rebuild.
-            $availBytes = [long]$disk.Size - $offsetBytes - 1MB
-            $sizeBytes = [Math]::Min([long]20GB, $availBytes)
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
+            $created = New-DataPartition $disk.Number $offsetBytes
+            $newPart = $created.Partition; $sizeBytes = $created.SizeBytes
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {
@@ -599,9 +641,8 @@ try {
 
     Write-Host ("[6/6] Creating REINSTALL-DATA at {0} MiB, fixed size {1} MiB (section 102)..." -f $targetOffsetMiB, $dataSizeMiB)
     $offsetBytes = [long]$targetOffsetMiB * 1MB
-    $availBytes = [long]$disk.Size - $offsetBytes - 1MB
-    $sizeBytes = [Math]::Min([long]20GB, $availBytes)
-    $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
+    $created = New-DataPartition $disk.Number $offsetBytes
+    $newPart = $created.Partition; $sizeBytes = $created.SizeBytes
     $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
     $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
     if ($null -eq $checkVol) {

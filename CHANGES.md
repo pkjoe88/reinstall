@@ -957,3 +957,8 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 修法：所有路徑 DATA 固定碟尾 20GB——final create target 改 $dataTargetStartMiB、size=min(20GB, 實碟剩餘-1MiB)；既有 DATA 驗證加大小檢查（起點或大小偏離 20GB 超過 32MiB 就 rebuild，stash 快取保留），98GB 那台重跑自動重建回 20GB；marker/empty relabel 路徑同樣驗起點+大小，空分區位置大小不對就刪掉同輪重建。preserve 路徑 size 同樣封頂 20GB。
 - dControl（阿達提供 dControl.zip 457,986 bytes，Win10/Win11 主線、比照 MAS）：zip 只進主線 kit tools\ 與 DATA\cache\，不推 GitHub；prepare Step 4b download-mas.ps1 順帶複製進 DATA\cache\dControl.zip，first-boot DONE 在 MYDATA 建好後解壓到 D:\dControl\、驗 dControl.exe，失敗 log 不擋、絕不自動執行。stash cache\ 整包保留、清其他版本快取不刪它。Win7 不放。
 - 未真機驗。
+
+## §103 DATA 建立容量失敗重試＋只動 OS 碟（2026-12-30）
+- 真機 log：刪 E: 後在 208456MiB 建 20480MiB DATA 報 Not enough available capacity（offset+size 頂滿碟尾 MiB 總數）。修法：三條建立路徑統一 New-DataPartition——byte 精算、size MiB 向下對齊留至少 1MiB 餘量、Update-HostStorageCache 後重查 LargestFreeExtent 並封頂、失敗縮 2MiB 重試一次、全程 log。
+- 系統碟以 C: 所在 DiskNumber 為準並 log 證據；最後分區不在系統碟就拒絕，其他碟絕不動（阿達明訂）。
+- 未真機驗。
