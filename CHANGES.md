@@ -945,3 +945,8 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 全驅動備份（阿達要求取代只備網卡）：prepare Step 2 的 backup-nic-driver.ps1 新增 Export-AllDrivers，DISM /online /export-driver 把全部第三方驅動匯出到 DATA\drivers\（先清舊備份），log 套件數與大小，失敗只警告不擋重灌；NIC zip 保留（trans.sh 安裝階段要用）。first-boot DRIVER 階段提前到 FOD 後、UPD 前（網卡先通），pnputil /add-driver DATA\drivers\*.inf /subdirs /install 批次安裝（DATA 以 label 找），log added/failed 數，跨版本失敗屬正常、不擋 DONE；之後照舊刷新 NIC zip。
 - DATA 15GB 改 20GB（阿達拍板，驅動備份要空間）：build-data-partition（target start、-Size、stash 上限 19GB、stash 清單加 drivers）、prepare .bat 與 GUI 估算公式（15360->20480）、download-updates 註解。既有 15GB DATA 起點與新 target 差 5120MiB，觸發既有 rebuild 路徑：快取 stash 到 C:、刪 DATA、碟尾重建 20GB、還原快取，log 說明。
 - 驗證：編碼/BOM/CRLF/括號平衡、跨檔 15GB 常數搜尋、三 variant 布局估算模擬。VM 無 pwsh，未做 PowerShell parse。未真機驗：下一輪 prepare 應見 [drivers] Exporting... 與套件數，first-boot log 應見 [DRIVER] pnputil exit... added/failed，DONE Edition 應印 IoTEnterpriseS 不再誤報。
+
+## §100 DATA rebuild 修復（2026-12-30）
+- Win7 真機 log：DATA rebuild 在碟尾 offset 用恰好 20GB 建分區，磁碟大小 floor 到 MiB 後超出實碟尾不到 1MiB，New-Partition 報 Not enough available capacity。改以實碟剩餘 bytes-1MiB 為上限（rebuild 與 fresh create 兩處）。
+- stash 前先依 -Variant 清其他版本快取（§96 原則延伸到 rebuild）、先算保留量 vs C: 可用空間、不足明確報差額且不刪 DATA；失敗殘留 C:\prepare-data-stash 下次重跑自動還原。prepare 傳 -Variant WIN%WINVER%。
+- 未真機驗。

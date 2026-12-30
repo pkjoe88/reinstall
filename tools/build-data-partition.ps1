@@ -81,6 +81,8 @@ param(
     [int]$InstallerMiB = 5300,
     [ValidateSet("UEFI", "MBR")]
     [string]$BootMode = "UEFI",
+    [ValidateSet("", "WIN7", "WIN10", "WIN11", "WIN11EN")]
+    [string]$Variant = "",
     [switch]$PreserveLast
 )
 
@@ -102,6 +104,56 @@ function Fail([string]$Message) {
 
 function Get-MiB([long]$Bytes) {
     return [math]::Floor($Bytes / 1MB)
+}
+function Get-TreeBytes([string]$Path) {
+    if (-not (Test-Path $Path)) { return [long]0 }
+    $sum = (Get-ChildItem $Path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if ($null -eq $sum) { return [long]0 }
+    return [long]$sum
+}
+# Section 100: before stashing, drop other-variant caches that this
+# run will never use (section 96 principle: a different variant
+# clears first). Win7 keeps win7\, drivers, fod, line-notify and
+# the NIC zip; Win10/11 ISO caches and windows10/11 .msu go.
+function Remove-OtherVariantCache([string]$DataRoot, [string]$Variant) {
+    if ([string]::IsNullOrEmpty($Variant)) { return }
+    $patterns = @()
+    if ($Variant -eq "WIN7") {
+        $patterns = @("cache\windows*.iso", "cache\windows*.iso.aria2", "updates\windows10*.msu", "updates\windows11*.msu")
+    } elseif ($Variant -eq "WIN10") {
+        $patterns = @("cache\windows11*.iso", "updates\windows11*.msu", "win7")
+    } else {
+        $patterns = @("cache\windows10*.iso", "updates\windows10*.msu", "win7")
+    }
+    foreach ($pat in $patterns) {
+        foreach ($f in @(Get-ChildItem (Join-Path $DataRoot $pat) -ErrorAction SilentlyContinue)) {
+            $bytes = Get-TreeBytes $f.FullName
+            if (-not $f.PSIsContainer) { $bytes = $f.Length }
+            Remove-Item $f.FullName -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host ("      Section 100: removed other-variant cache {0} ({1} MiB freed)." -f $f.FullName, (Get-MiB $bytes))
+        }
+    }
+}
+# Section 100: a previous failed rebuild may have left the stash
+# on C: with DATA deleted or half-rebuilt. Restore whatever DATA
+# is missing from the stash, then clear the stash.
+function Restore-StashIfAny([string]$DataRoot) {
+    $stashDir = "C:\prepare-data-stash"
+    if (-not (Test-Path $stashDir)) { return }
+    $items = @(Get-ChildItem $stashDir -Force -ErrorAction SilentlyContinue)
+    if ($items.Count -eq 0) { Remove-Item $stashDir -Recurse -Force -ErrorAction SilentlyContinue; return }
+    Write-Host ("      Section 100: found leftover stash {0} from a previous failed rebuild; restoring into DATA..." -f $stashDir)
+    foreach ($item in $items) {
+        $dest = Join-Path $DataRoot $item.Name
+        if (Test-Path $dest) {
+            Write-Host ("      Stash item {0} already on DATA; keeping DATA copy." -f $item.Name)
+        } else {
+            Copy-Item $item.FullName -Destination $DataRoot -Recurse -Force -ErrorAction Stop
+            Write-Host ("      Restored {0} from stash." -f $item.Name)
+        }
+    }
+    Remove-Item $stashDir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "      Leftover stash restored and cleared."
 }
 
 try {
@@ -215,11 +267,37 @@ try {
             $stashDir = "C:\prepare-data-stash"
             $dataRootOld = ("{0}:\" -f $dataVol.DriveLetter)
             Write-Host ("      DATA starts at {0} MiB, target is {1} MiB (section 99: DATA is fixed 20 GB; an existing 15 GB DATA is rebuilt here with caches stashed on C: and restored). Rebuilding..." -f $dataStart, $dataTargetStartMiB)
-            if (Test-Path $stashDir) { Remove-Item $stashDir -Recurse -Force -ErrorAction Stop }
-            New-Item -ItemType Directory -Force -Path $stashDir | Out-Null
-            foreach ($item in @("cache", "fod", "updates", "drivers", "line-notify.json", "intel-nic-driver.zip")) {
+            # Section 100: purge other-variant caches first, then
+            # prove the stash fits on C: before copying anything.
+            Remove-OtherVariantCache $dataRootOld $Variant
+            $keepItems = @("cache", "fod", "updates", "drivers", "win7", "line-notify.json", "intel-nic-driver.zip")
+            $keepBytes = [long]0
+            foreach ($item in $keepItems) {
                 $srcPath = Join-Path $dataRootOld $item
                 if (Test-Path $srcPath) {
+                    $b = Get-TreeBytes $srcPath
+                    if (-not (Get-Item $srcPath).PSIsContainer) { $b = (Get-Item $srcPath).Length }
+                    $keepBytes += $b
+                    Write-Host ("      Keep for stash: {0} ({1} MiB)." -f $item, (Get-MiB $b))
+                }
+            }
+            $cVol = Get-Volume -DriveLetter C -ErrorAction Stop
+            $cFree = [long]$cVol.SizeRemaining
+            Write-Host ("      Stash needs {0} MiB; C: has {1} MiB free." -f (Get-MiB $keepBytes), (Get-MiB $cFree))
+            if ($keepBytes -gt ($cFree - 512MB)) {
+                Fail ("Stash needs {0} MiB but C: has only {1} MiB free (short {2} MiB). DATA was not deleted. Free space on C: or delete re-downloadable caches on DATA, then re-run." -f (Get-MiB $keepBytes), (Get-MiB $cFree), (Get-MiB ($keepBytes - $cFree + 512MB)))
+            }
+            if ($keepBytes -gt 19GB) {
+                Fail ("Kept caches are {0} MiB and will not fit the fixed 20 GB REINSTALL-DATA. DATA was not deleted. Keep only one version cache on DATA and re-run." -f (Get-MiB $keepBytes))
+            }
+            # Section 100: keep a leftover stash from a failed run
+            # (merge into it) instead of deleting it blind.
+            if (-not (Test-Path $stashDir)) { New-Item -ItemType Directory -Force -Path $stashDir | Out-Null }
+            foreach ($item in $keepItems) {
+                $srcPath = Join-Path $dataRootOld $item
+                if (Test-Path $srcPath) {
+                    $destPath = Join-Path $stashDir $item
+                    if (Test-Path $destPath) { Remove-Item $destPath -Recurse -Force -ErrorAction Stop }
                     Copy-Item $srcPath -Destination $stashDir -Recurse -Force -ErrorAction Stop
                     Write-Host ("      Stashed {0}" -f $item)
                 }
@@ -234,7 +312,15 @@ try {
             }
             Remove-Partition -DriveLetter $dataVol.DriveLetter -Confirm:$false -ErrorAction Stop
             $offsetBytes = [long]$dataTargetStartMiB * 1MB
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 20GB -AssignDriveLetter -ErrorAction Stop
+            # Section 100: disk size is floored to MiB above, so
+            # offset + exactly 20 GB can overshoot the real disk
+            # end by under 1 MiB and New-Partition fails with
+            # "Not enough available capacity" (2026-12-30 log).
+            # Size to the real remaining bytes minus 1 MiB.
+            $availBytes = [long]$disk.Size - $offsetBytes - 1MB
+            $sizeBytes = [Math]::Min([long]20GB, $availBytes)
+            Write-Host ("      Creating DATA at {0} MiB, size {1} MiB (disk {2} MiB total)." -f $dataTargetStartMiB, (Get-MiB $sizeBytes), $diskTotalMiB)
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {
@@ -265,6 +351,7 @@ try {
                 Write-Host ("  Cache absent: {0} (will be downloaded this run)." -f $cachePath)
             }
         }
+        Restore-StashIfAny $dataRoot
         $freeMiB = Get-MiB ([long]$dataVol.SizeRemaining)
         Write-Host ("  Free space on DATA: {0} MiB." -f $freeMiB)
         if ($freeMiB -lt 5120) {
@@ -354,12 +441,16 @@ try {
             }
             Write-Host ("[6/6] Creating REINSTALL-DATA from {0} MiB to the end of the disk ({1} MiB)..." -f $freeStartMiB, $dataSizeMiB)
             $offsetBytes = [long]$freeStartMiB * 1MB
-            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size 20GB -AssignDriveLetter -ErrorAction Stop
+            # Section 100: same exact-fit capacity fix as rebuild.
+            $availBytes = [long]$disk.Size - $offsetBytes - 1MB
+            $sizeBytes = [Math]::Min([long]20GB, $availBytes)
+            $newPart = New-Partition -DiskNumber $disk.Number -Offset $offsetBytes -Size $sizeBytes -AssignDriveLetter -ErrorAction Stop
             $newPart | Format-Volume -FileSystem NTFS -NewFileSystemLabel $DataLabel -Confirm:$false -Force -ErrorAction Stop | Out-Null
             $checkVol = Get-Volume -FileSystemLabel $DataLabel -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
             if ($null -eq $checkVol) {
                 Fail "DATA partition was created but no volume with label REINSTALL-DATA and a drive letter was found afterwards."
             }
+            Restore-StashIfAny ("{0}:\" -f $checkVol.DriveLetter)
             Write-Host ""
             Write-Host "DONE. REINSTALL-DATA partition is ready:"
             Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $freeStartMiB, $dataSizeMiB, $disk.Number)
@@ -504,6 +595,7 @@ try {
         Fail ("DATA was created at {0}: but it is not the last partition on the disk. Do not proceed." -f $checkVol.DriveLetter)
     }
 
+    Restore-StashIfAny ("{0}:\" -f $checkVol.DriveLetter)
     Write-Host ""
     Write-Host "DONE. REINSTALL-DATA partition is ready:"
     Write-Host ("  {0}:  starts at {1} MiB, {2} MiB, last partition on disk {3}." -f $checkVol.DriveLetter, $targetOffsetMiB, $dataSizeMiB, $disk.Number)
