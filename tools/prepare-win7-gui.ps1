@@ -85,7 +85,7 @@ try {
 # --- form ---
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "一鍵備妥＋重灌（GUI）"
-$form.Size = New-Object System.Drawing.Size(660, 640)
+$form.Size = New-Object System.Drawing.Size(660, 668)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedDialog"
 $form.MaximizeBox = $false
@@ -134,17 +134,26 @@ $lblWinVer.Location = New-Object System.Drawing.Point(16, 128)
 $lblWinVer.Size = New-Object System.Drawing.Size(120, 20)
 $form.Controls.Add($lblWinVer)
 
+# RadioButton grouping in WinForms is per parent container: with
+# all seven radios directly on the form they formed ONE group, so
+# picking x86/x64 unchecked the edition (2026-12-30 live report).
+# Edition and arch radios now live in separate panels.
+$pnlEdition = New-Object System.Windows.Forms.Panel
+$pnlEdition.Location = New-Object System.Drawing.Point(140, 120)
+$pnlEdition.Size = New-Object System.Drawing.Size(496, 56)
+$form.Controls.Add($pnlEdition)
+
 $script:radEditions = @{}
 # Section 87 GUI layout fix (2026-12-30): each edition radio gets
 # only its own column width. The old fixed 290px width at 150px
 # column spacing made Ultimate/Home Premium paint over Enterprise,
 # Professional (VL) and Embedded, so only two editions were visible.
 $editionDefs = @(
-    @("ULTIMATE", "Ultimate", 150, 124, 140),
-    @("ENTERPRISE", "Enterprise", 300, 124, 140),
-    @("PROVL", "Professional (VL)", 450, 124, 186),
-    @("HOMEPREMIUM", "Home Premium", 150, 148, 140),
-    @("EMBEDDED", "Embedded Standard 7 SP1 + 繁中 MUI", 300, 148, 336)
+    @("ULTIMATE", "Ultimate", 10, 4, 140),
+    @("ENTERPRISE", "Enterprise", 160, 4, 140),
+    @("PROVL", "Professional (VL)", 310, 4, 186),
+    @("HOMEPREMIUM", "Home Premium", 10, 28, 140),
+    @("EMBEDDED", "Embedded Standard 7 SP1 + 繁中 MUI", 160, 28, 336)
 )
 foreach ($def in $editionDefs) {
     $rad = New-Object System.Windows.Forms.RadioButton
@@ -152,7 +161,7 @@ foreach ($def in $editionDefs) {
     $rad.Location = New-Object System.Drawing.Point($def[2], $def[3])
     $rad.Size = New-Object System.Drawing.Size($def[4], 24)
     if ($def[0] -eq "ULTIMATE") { $rad.Checked = $true }
-    $form.Controls.Add($rad)
+    $pnlEdition.Controls.Add($rad)
     $script:radEditions[$def[0]] = $rad
 }
 
@@ -162,18 +171,23 @@ $lblArch.Location = New-Object System.Drawing.Point(16, 180)
 $lblArch.Size = New-Object System.Drawing.Size(120, 20)
 $form.Controls.Add($lblArch)
 
+$pnlArch = New-Object System.Windows.Forms.Panel
+$pnlArch.Location = New-Object System.Drawing.Point(140, 172)
+$pnlArch.Size = New-Object System.Drawing.Size(496, 32)
+$form.Controls.Add($pnlArch)
+
 $radX64 = New-Object System.Windows.Forms.RadioButton
 $radX64.Text = "x64"
-$radX64.Location = New-Object System.Drawing.Point(150, 176)
+$radX64.Location = New-Object System.Drawing.Point(10, 4)
 $radX64.Size = New-Object System.Drawing.Size(80, 24)
 $radX64.Checked = $true
-$form.Controls.Add($radX64)
+$pnlArch.Controls.Add($radX64)
 
 $radX86 = New-Object System.Windows.Forms.RadioButton
 $radX86.Text = "x86（32 位元，只能 MBR/Legacy 開機）"
-$radX86.Location = New-Object System.Drawing.Point(240, 176)
+$radX86.Location = New-Object System.Drawing.Point(100, 4)
 $radX86.Size = New-Object System.Drawing.Size(396, 24)
-$form.Controls.Add($radX86)
+$pnlArch.Controls.Add($radX86)
 
 # Section 87: Win7 MBR is the main path for old machines; x86
 # cannot UEFI-boot at all, so x86 forces MBR on and locks it.
@@ -217,27 +231,33 @@ $lblEstimate.Location = New-Object System.Drawing.Point(16, 268)
 $lblEstimate.Size = New-Object System.Drawing.Size(620, 20)
 $form.Controls.Add($lblEstimate)
 
+$lblSummary = New-Object System.Windows.Forms.Label
+$lblSummary.Location = New-Object System.Drawing.Point(16, 292)
+$lblSummary.Size = New-Object System.Drawing.Size(620, 20)
+$lblSummary.Font = New-Object System.Drawing.Font("Microsoft JhengHei", 10, [System.Drawing.FontStyle]::Bold)
+$form.Controls.Add($lblSummary)
+
 $btnStart = New-Object System.Windows.Forms.Button
 $btnStart.Text = "開始備妥＋重灌"
-$btnStart.Location = New-Object System.Drawing.Point(16, 304)
+$btnStart.Location = New-Object System.Drawing.Point(16, 320)
 $btnStart.Size = New-Object System.Drawing.Size(200, 36)
 $form.Controls.Add($btnStart)
 
 $btnClose = New-Object System.Windows.Forms.Button
 $btnClose.Text = "關閉"
-$btnClose.Location = New-Object System.Drawing.Point(232, 304)
+$btnClose.Location = New-Object System.Drawing.Point(232, 320)
 $btnClose.Size = New-Object System.Drawing.Size(100, 36)
 $form.Controls.Add($btnClose)
 
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "尚未開始"
-$lblStatus.Location = New-Object System.Drawing.Point(16, 352)
+$lblStatus.Location = New-Object System.Drawing.Point(16, 368)
 $lblStatus.Size = New-Object System.Drawing.Size(620, 36)
 $form.Controls.Add($lblStatus)
 
 $lblHint = New-Object System.Windows.Forms.Label
 $lblHint.Text = "詳細輸出在黑色命令視窗裡；stage-1 問 root 密碼時在那邊輸入。這個視窗只顯示步驟摘要（prepare-win7.log）。"
-$lblHint.Location = New-Object System.Drawing.Point(16, 392)
+$lblHint.Location = New-Object System.Drawing.Point(16, 408)
 $lblHint.Size = New-Object System.Drawing.Size(620, 36)
 $form.Controls.Add($lblHint)
 
@@ -246,7 +266,7 @@ $txtLog.Multiline = $true
 $txtLog.ReadOnly = $true
 $txtLog.ScrollBars = "Vertical"
 $txtLog.Font = New-Object System.Drawing.Font("Consolas", 9)
-$txtLog.Location = New-Object System.Drawing.Point(16, 432)
+$txtLog.Location = New-Object System.Drawing.Point(16, 448)
 $txtLog.Size = New-Object System.Drawing.Size(620, 150)
 $form.Controls.Add($txtLog)
 
@@ -279,7 +299,23 @@ function Update-Estimate {
     }
 }
 
-$numOs.Add_ValueChanged({ Update-Estimate })
+function Update-Summary {
+    $editionText = "（未選）"
+    foreach ($k in $script:radEditions.Keys) {
+        if ($script:radEditions[$k].Checked) { $editionText = $script:radEditions[$k].Text }
+    }
+    $archText = "x64"
+    if ($radX86.Checked) { $archText = "x86" }
+    $bootText = "UEFI"
+    if ($chkMbr.Checked) { $bootText = "MBR" }
+    $lblSummary.Text = "目前選擇：Win7 " + $editionText + " / " + $archText + " / " + $bootText + " / OS " + [int]$numOs.Value + " GB"
+}
+
+foreach ($k in $script:radEditions.Keys) { $script:radEditions[$k].Add_CheckedChanged({ Update-Summary }) }
+$radX64.Add_CheckedChanged({ Update-Summary })
+$radX86.Add_CheckedChanged({ Update-Summary })
+$chkMbr.Add_CheckedChanged({ Update-Summary })
+$numOs.Add_ValueChanged({ Update-Estimate; Update-Summary })
 
 $btnClose.Add_Click({ $form.Close() })
 
@@ -397,4 +433,5 @@ $timer.Add_Tick({
 $form.Add_FormClosed({ $timer.Stop() })
 
 Update-Estimate
+Update-Summary
 [void]$form.ShowDialog()

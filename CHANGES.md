@@ -869,119 +869,87 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - first-boot DONE 發完 LINE 後、隱藏 DATA 前刪除；下次重灌 prepare 4c 重新問 token/user ID。
 - 驗證：插入點在 DONE Send-LineNotify 之後、Get-DataDrive 還找得到 DATA。未真機驗。
 
-## §87 Win7 獨立版（2026-12-23，草稿，未推 fork）
+## §88 完成通知拿掉語言措辭（2026-12-28）
 
-架構決定：獨立 kit（prepare-reinstall-kit-win7.zip）+ fork 的 win7 分支，
-現有 Win10/Win11 kit 與 main 不動。理由：Win7 first-boot 必須 PS2 相容
-重寫、ISO 快取表、windows.xml 都與 main 不同，塞進共用管線會讓
-Win10/11 路徑多一堆版本分支，維護成本更高；獨立分支只共用
-build-data/backup/MAS/LINE 設定等 prepare 端腳本（複製進 kit）。
-kit 的 reinstall.bat confhome 指向 win7 分支，CN 鏡像拿掉
-（那是上游 main，會抓錯分支）。
+- 2026-12-28 Win11 真機輪全過；首次登入完成通知還寫「顯示語言已設定為繁體中文、重新啟動後介面變中文」，但現在直接裝繁中 ISO、進桌面就是中文，阿達指出不用再提語言。
+- first-boot-logon.ps1 通知改為「首次安裝已完成。重新啟動後會自動登入回桌面。」，「立即重新啟動」按鈕保留（自動登入重開生效）。
+- 驗證：BOM 保留、只改一行字串、按鈕邏輯未動。腳本安裝時從 fork 抓，kit 不用換。
 
-版本（GUI 單選，x64/x86 都要有）：
-- Ultimate / Home Premium：共用 tw Ultimate ISO（WIM 內含兩版，
-  image name 選版），x64 3,396,118,528、x86 2,626,453,504 bytes。
-- Enterprise：tw Enterprise ISO，x64 3,241,158,656、x86 2,475,814,912。
-- Professional (VL)：tw Pro VL ISO，x64 3,241,572,352、x86 2,475,849,728。
-- Embedded Standard 7 SP1：英文 runtime ISO（x64 3,625,994,240、
-  x86 2,992,934,912）+ MUI ISO 抽 zh-TW lp.cab。x86 一併做：
-  GUI/prepare/first-boot 都已參數化，多的成本只有 lp.cab 抽取與
-  快取表兩列，不做反而要加特例擋。
-- x86 強制 MBR（UEFI 不能開 32 位元）；x64 可勾 MBR，UEFI 需
-  CSM 開、Secure Boot 關（Win7 限制，GUI/文件註明）。
-- DATA 維持碟尾 15GB：Win7 一版快取 = ISO 最大 3.6GB + lp.cab
-  約數百 MB + KB3140245 小檔，遠小於 Win11 的 9.3GiB，15GB 綽綽
-  有餘且與既有 DATA 版面相容。快取只留一版（cache/windows7.iso，
-  size+SHA-256 對表 + URL 大小吻合才命中）。
+## §89 MAS 備用副本改在 D: MYDATA 建好後放置（2026-12-28）
 
-first-boot（tools/first-boot-win7.ps1，PS2 相容重寫）：
-TLS（KB3140245 wusa + WinHTTP/Schannel/.NET registry，重開）→
-MUI（DISM lp.cab + intl.cpl locale xml + bcdedit locale，重開；
-非 Embedded 跳過）→ DRIVER（pnputil -i -a 逐 INF）→ DONE
-（MAS COM 解壓、LINE、刪 line-notify.json §86、diskpart 刪
-installer 建 D: MYDATA、DATA 移除代號隱藏）。早期 LINE 在 TLS
-階段後發（Win7 沒 TLS 1.2 前發不了）。更新段不跑 Windows
-Update（EOL），也不裝 convenience rollup（KB3125574 需
-KB3020369、約 4GB、會重置網卡，收益低；需要再加）。
-帳號分工與版面同 §54：user + Administrator RDP、DONE 後
-RDP user 登入一次。Home Premium 無 RDP host（版本限制，
-registry 改了也沒用），DONE LINE 照發、流程改實體螢幕登入。
+- 根因：2026-12-28 Win11 真機輪，MAS zip 留在隱藏 DATA 的 cache\，D: 沒有 Microsoft-Activation-Script-chts，阿達手動複製解壓。查 first-boot-setup.ps1：Install-MasSpareCopy 在 DONE 早期（建 D: MYDATA 之前）就跑，當時 D: 是 installer 分割區或 DATA 本身，§76 因此把目的地改成 C:\Microsoft-Activation-Script-chts，跟 §39 原意（安裝完 D:\Microsoft-Activation-Script-chts\ 要存在）不符。
+- 修法：Install-MasSpareCopy 移到 Invoke-DoneStage 最後、D: MYDATA 建好且 DATA 已隱藏之後才跑；目的地改回 D:\Microsoft-Activation-Script-chts。DATA 已隱藏，暫配一個未用代號（X 起往下找）讀 cache\ zip，讀完移除代號恢復隱藏。D: 不存在、D: 是 DATA/系統碟、空間不足、zip 不在、解壓或 MAS_AIO.cmd 驗證失敗（含 Defender 攔截）都只寫 log 不擋 DONE；不自動執行 MAS 本身。
+- 驗證：BOM/CRLF 保留、括號平衡、純 ASCII、prepare 下載位置（DATA\cache\Microsoft-Activation-Script-chts.zip，download-mas.ps1）與 first-boot 讀取位置一致。未真機驗，下一輪檢查 first-boot log [MAS] Spare copy placed at D:\... 與 D:\Microsoft-Activation-Script-chts\MAS\All-In-One-Version-KL\MAS_AIO.cmd 存在。腳本安裝時從 fork 抓，kit 不用換。
 
-未驗證（全部未真機驗）：Embedded runtime ISO 的 install.wim
-是否為 eCore 最小系統（查證結論：是 IBW+DS，套件靠 answer
-file；本草稿先以一般 WIM 套用路徑實作，ISO 實查後定案）、
-WIM image name 大小寫、lp.cab 在 MUI ISO 內的實際路徑、
-diskpart create partition primary 是否落在中間最大空閒區、
-pnputil 簽章對話框、GUI EXE 重編簽名、win7 分支推送。
+## §90 DONE 後在 D: 放關閉 RDP 腳本（2026-12-28）
 
-Embedded ISO 實查（2026-12-23 下載 x64 runtime 驗 SHA 一致後拆）：
-volume 名 STANDARD 7 SP1 64BIT IBW；DS/install.wim 與
-sources/install.wim 同一檔 297,226,262 bytes，單映像
-「Windows Embedded Standard 7」eCore 1.2GB。DS/Templates/IBW/
-Application Compatibility.xml 就在 ISO 內，158 個 package
-location（FeaturePack 163 個目錄）。做法定案：trans.sh 在
-Alpine 階段照 template 順序把 cabs 複製到 DATA win7/packages
-（加 en-us 語言包），first-boot bat 先 DISM 逐一裝（eCore
-沒 PowerShell，不能先跑 ps1），重開後才進 PS 階段，zh-TW
-lp.cab 最後裝。套件總大小與 DISM online 相依順序未真機驗。
+- 阿達要求：reinstall 完成後把關 3389 的腳本放在 D:，他自己執行。安裝中途要用 RDP（Administrator、user 首次登入），所以只放檔、不自動執行。
+- first-boot-setup.ps1 新增 Install-CloseRdpScript，在 Invoke-DoneStage 最後（D: MYDATA 建好、MAS 放置之後）寫 D:\close-rdp-3389.bat：管理員檢查、fDenyTSConnections=1、停用 Remote Desktop 防火牆規則群組、停用 TermService。D: 不存在、D: 是 DATA/系統碟、寫檔失敗都只寫 log 不擋 DONE，比照 MAS。
+- 驗證：BOM/CRLF 保留、括號平衡、新函數純 ASCII；產生的 bat 內容與已自測版逐行一致（ASCII、CRLF、IF 區塊 echo 無裸括號）。未真機驗，下一輪檢查 D:\close-rdp-3389.bat 存在與 log [RDP] Close-RDP script placed。腳本安裝時從 fork 抓，kit 不用換。
 
-§87 推出（2026-12-23，阿達批准）：win7 分支自 main 1714ae61 分出，
-commit 2e7ef301（trans.sh、windows.xml、windows-first-boot.bat、
-tools/first-boot-win7.ps1、tools/locale-zh-tw.xml、CHANGES.md）。
-raw 連結實測全 200、大小吻合（trans.sh 346,349、reinstall.sh
-216,878 繼承 main）。GUI EXE 已在 devil-pc ps2exe 編譯
-（prepare-win7-gui.exe，版號 2.0.2.6）並簽名（Valid），
-54,144 bytes，放進獨立 kit，prepare-reinstall-kit-win7.zip
-重建為 62,559 bytes、14 檔。全部未真機驗。
+## §91 Win10 選擇被 Win11 ISO 快取蓋掉（2026-12-28）
 
-§87 GUI 版面修復（2026-12-30，阿達截圖實測）：Win7 GUI 只顯示
-Ultimate 與 Home Premium，Enterprise／Professional (VL)／Embedded
-被吃掉。根因：五個版本 radio 固定寬 290px、欄距只有 150px，
-Ultimate（150-440）蓋 Enterprise（300-590）蓋 Professional (VL)
-（450-740，超出視窗），Home Premium 蓋 Embedded 只剩「+ 繁中 MUI」
-尾巴；架構列 x86（240-580）與 MBR 勾選（450-670）也重疊，OS
-註解寬 100px 換行把「40」擠到下一行。修法（tools/prepare-win7-gui.ps1，
-本次一併把 GUI 源碼納入 win7 分支，先前只在 kit 內）：每個版本
-radio 只給自己欄寬（140/140/186/140/336），五版全可見；MBR 勾選
-下移獨立一列（x86 強制不變），OS 列下移、註解加寬 200px；依主線
-§94 拿掉保留分區勾選／說明／整碟複製勾選，GUI 固定傳 N N 給
-prepare-win7.bat（%2/%3 位置不變、不觸發詢問，腳本端保留邏輯留給
-手動 .bat 入口）。DATA 碟尾 15GB、x86 強制 MBR、繁中 MUI 不動，
-未混入主線 §97/§98/§99。驗證：23 控制項矩形零重疊、右緣 636／
-下緣 582 在 660x640 視窗內；BOM＋CRLF；GUI 參數序
-os/preserve/whole/edition/arch/bootMode 與 prepare-win7.bat
-%1-%6 及五版 EDITION 名跨檔核對一致。未真機驗：下一輪開 GUI
-目視五版全顯示、無保留選項，再選版跑 prepare。
+- 根因：2026-12-28 先跑 Win11 輪全過（DATA cache/windows.iso 已快取），同台 GUI 選 Win10 LTSC 2021 重跑卻裝成 Win11。查 trans.sh ISO 快取：Win10 快取分支有 URL 大小核對，Win11 快取分支（windows.iso，size+SHA-256）完全沒核對這次要裝的版本，選 Win10 時仍命中 Win11 快取、跳過下載；IMAGE_NAME 是 Win10 名稱，映像比對再靠 §59 唯一 Enterprise LTSC fallback 選中 Win11 映像，默默裝錯版。
+- 修法：trans.sh 以 image_name（reinstall.sh 已轉小寫）判斷 want_win10，只有對應版本的快取可命中（Win10 只用 windows10.iso、Win11 只用 windows.iso），不符就走正常下載；log 印出選擇映像與兩份快取存在狀態。§59 fallback 加版本守門：候選必須含相同主版本（Windows 10/11），不能跨版。prepare-and-reinstall.bat 開頭 log 印 Selected Windows version/ISO/image。
+- 驗證：bash -n 通過；快取判斷 6 種組合（選擇 x 兩份快取有無）模擬全對，含本次事故組合（選 Win10、只有 Win11 快取 -> 下載）。未真機驗，重跑 Win10 即驗，log 應見 want_win10=true 且不命中 windows.iso。trans.sh 安裝時從 fork 抓；prepare bat 在 kit 裡，kit 需重建才有新 log（不影響修法本體）。
 
-§99 套用到 Win7 分支（2026-12-30，阿達確認；目標機現為 Win10，
-驅動備給 Win7 用、裝不上的跳過 log 不擋流程）：全驅動備份＋
-自動安裝＋DATA 20GB，連同上一條 GUI 版面修復一起推。
-backup-nic-driver.ps1 加 Export-AllDrivers（DISM /online
-/export-driver 到 DATA\drivers、先清舊備份、log 套件數/MiB、
-失敗只警告；NIC zip 保留給 trans.sh）。first-boot-win7.ps1
-DRIVER 階段本來就逐支 pnputil -i -a 裝 DATA\drivers（Win7
-pnputil 無 /add-driver、/subdirs），本次加每支 30 秒逾時 kill
-（未簽章/SHA256-only catalog 可能跳簽章對話框卡死無人值守）
-與成功/失敗/逾時計數 log；Win10 驅動多數裝不進 Win7 屬正常。
-DATA 15GB 改 20GB：build-data-partition（target start、
--Size 20GB、stash 上限 19GB、stash 清單加 drivers 與 win7）、
-prepare-win7.bat 與 GUI 估算 15360 改 20480；既有 15GB DATA
-起點差 5120MiB 觸發既有 rebuild（快取 stash C:、刪 DATA、
-碟尾重建 20GB、還原）。prepare-win7.bat／prepare-win7-gui.bat／
-README-win7.md 一併納入分支源碼。未混主線 §97/§98（Win7 MBR
-模式遇 GPT 碟仍在 prepare 明確拒絕，不自動轉表）。kit 維持
-無 EXE、雙擊 prepare-win7-gui.bat 開 GUI。未真機驗。
+## §92 Win11 英文版選項（en-US IoT 直裝，2026-12-28）
 
-§98 套用到 Win7 分支（2026-12-30，阿達要求跟主線一樣自動轉表）：
-Win7 MBR 模式遇 GPT 碟不再在 prepare 擋下。build-data-partition
-MBR+GPT 放行並印說明，DATA 照建 GPT 碟尾 20GB、快取照下載；
-布局 base 依目標 BootMode（MBR=1MiB）而非現行表。>2TiB 拒絕
-不變，UEFI+MBR 維持拒絕。trans.sh bios＋DATA 保留路徑加 GPT
-偵測：讀 DATA 精確 start/end sector，mklabel msdos 建 OS、
-installer 後以 -a none 精確 sector 重建 DATA 分區表項、不
-格式化，驗 blkid label 仍 REINSTALL-DATA 才繼續，讀不到
-sector 或 label 遺失就中止。MBR 主分區數安裝中 OS+installer
-+DATA=3、裝完 installer 換 MYDATA 仍 3，不超過 4。x86 強制
-MBR 遇 GPT 碟走同一條。裝完韌體要切 Legacy/CSM 才開得了。
-未真機驗。
+- 阿達要求 Win11 多一個直接安裝英文版，裝完保持英文不轉中文，並問是否可直接下載 IoT 版。查證：ntriver 有 en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso，PUT generate-link 實測 success，bytes 5,144,817,664、sha256 4f59662a96fc1da48c1b415d6c369d08af55ddd64e8f1c84e0166d9e50405d7a，與已知英文 IoT ISO 大小一致。直接裝 IoT 映像（Windows 11 IoT Enterprise LTSC 2024），first-boot EDITION 階段本來就判 Already IoTEnterpriseS 跳過轉版。
+- GUI 新增第三選項 Windows 11 LTSC 2024 (English)，傳 WINVER=11EN；prepare bat 對應英文 IoT ISO/映像名，download-updates 仍以 WinVer 11 查更新。trans.sh 快取三版分開：Win10 windows10.iso、Win11 繁中 windows.iso、Win11 英文 windows11-en.iso（size+SHA-256 釘版），want_variant 守門不跨版命中（§91 教訓）；寫入新快取時刪其他版 ISO，DATA 15GB 只留一版。
+- 英文不轉中文：unattend locale 由映像 Default Language 帶 en-US；first-boot-setup 以 system locale en-* 判英文版，LANG 跳過 zh-TW 語言包、FOD 跳過 zh-TW capabilities（NetFx3/SMB1 照跑）；first-boot-logon 英文版不設 zh-TW 清單/override/culture，地區台灣、時區 Taipei 照設。完成通知 §88 措辭共用。
+- 驗證：三種選擇 x 快取存在組合模擬 15 組全對（不跨版命中）；BOM/CRLF/括號平衡；跨檔名稱（11EN、ISO 檔名、映像名、windows11-en.iso）一致。未真機驗：英文輪 log 應見 want_variant=win11en、[LANG] English install、EDITION Already IoTEnterpriseS、介面英文。
+
+## §93 Win10 checkpoint 驗證/重試、空更新組擋 prepare、轉版金鑰分版（2026-12-29）
+
+- 根因：2026-12-28 Win10 輪 UPD1 checkpoint KB5062554 wusa 回 3010、重開後 build 仍 19044.1288（未套上），UPD2/UPD3 跳過、EDITION 失敗，默默交出 EnterpriseS。隔天手動重裝同一 msu 約 1 小時後 UBR 7725、重開 7943，轉 IoT 成功——msu 本身沒問題，流程缺驗證/重試，wusa timeout 1800s 也可能太短。另查出 EDITION 轉版金鑰寫死 Win11 的 KBN8V，Win10 應為 QPM6N（Win11 金鑰在 Win10 回 0xC004E016）。
+- 修法：first-boot 新增 UPD1V/UPD1V2 階段——checkpoint 重開後驗 UBR>=6093，沒上去重裝 checkpoint 一次再重開再驗，仍失敗寫 upd-failed.marker，DONE LINE 與完成對話框都明講「更新未套用、未轉 IoT」；wusa timeout 1800->7200s；完成通知 watcher 等待 6->12 小時。EDITION 金鑰依 build 分版（19044 用 QPM6N、其餘 KBN8V）。download-updates.ps1 Win10 更新組為空（下載失敗且無快取）改 exit 1，prepare 在破壞步驟前停下，不再印 ready。first-boot-logon：unlock-console CIM 註冊先設 Enabled、失敗 fallback schtasks onevent；Copy-UserInternationalSettingsToSystem 先查 cmdlet 存在（Win10 沒有）跳過不報 WARNING。
+- 驗證：結構檢查（括號平衡/BOM/CRLF/ASCII）、三變體流程模擬。未真機驗，下一輪 Win10 log 應見 [UPD1V] Checkpoint verified 與 EDITION Converted to IoTEnterpriseS。download-updates.ps1 在 kit 裡，kit 需重包。
+
+## §94 GUI 版面修正＋移除保留分區選項（2026-12-29）
+
+- 根因：§92 新增的 Windows 11 LTSC 2024 (English) radio 在 y=148，OS 大小欄位在 y=152-156，兩者重疊把自訂大小輸入欄蓋住（阿達截圖實測）。
+- 修法：OS 大小列下移到 y=180，預估版面 y=212；依阿達要求移除「保留最後一顆分區」勾選、說明文字與「整顆保留磁碟複製到 DATA」勾選（他從沒保留過），GUI 固定傳 N N 給 .bat 不觸發詢問，行為固定不保留。腳本端保留邏輯（prepare .bat %2/%3、build-data-partition -PreserveLast、backup-preserved-d）保留給手動 .bat 入口，未刪除。按鈕以下上移，視窗 660x560。
+- 驗證：18 個控制項矩形重疊檢查全過（零重疊）；devil-pc PowerShell Parser PARSE_OK；PS2EXE 重編、sign-all 簽名 Valid，EXE 43,904 bytes，內含 Section 94 標記且無保留選項文字。未真機驗，下一輪開 GUI 目視確認 OS 大小欄位與三個版本選項不重疊、無保留選項。
+
+## §95 download-updates BITS 停滯偵測＋curl fallback（2026-12-29）
+
+- 根因：阿達實測 §94 kit，Win11 KB5143899 最新版 msu（4,769,295,620 bytes）BITS 下載 40 分鐘 0%，Get-BitsTransfer 顯示 JobState=TransientError、BytesTransferred=0（checkpoint KB5043080 那包正常）。舊 Invoke-BitsDownload 迴圈只處理 Error 狀態，TransientError 落入 default 無限印 0%，且無停滯/總時上限；BITS 失敗也直接報錯、不走 fallback。
+- 修法：BITS 進入 TransientError/Error 立即取消並回失敗；BytesTransferred 120 秒無進展視為停滯取消；整體上限 7200 秒。上一輪殘留的 Error/TransientError job 不再 resume，直接移除走 fallback。BITS 失敗/不可用改走 Invoke-FallbackDownload：優先 System32\curl.exe（Win10 1803+/Win11 內建，-L --fail --retry 3、--speed-limit 1024 --speed-time 120 防停滯、--max-time 7200、-C - 續傳，續傳失敗刪 partial 重下一次），curl 不存在才 Invoke-WebRequest（TimeoutSec 7200）。下載後大小/hash 驗證不變。
+- 驗證：純 ASCII、CRLF、無 BOM、大括號平衡；BITS 正常/TransientError/停滯/慢速有進展四路徑邏輯模擬正確。VM 無 pwsh，未做 PowerShell parse。未真機驗：重跑應見 checkpoint 命中快取、KB5143899 若 BITS 再 TransientError 會印 cancelling, will fall back 後改 curl 下載。download-updates.ps1 在 kit 裡，kit 需重包。
+
+## §96 換版先清舊版快取＋下載前空間檢查（2026-12-29）
+
+- 根因：阿達實測英文版輪，DATA 15GB 同時留 Win10 ISO+更新與 Win11 checkpoint，只剩 535MB，KB5143899 BITS TransientError「磁碟空間不足」卡 40 分鐘。§79 清其他版 .msu 是在新版下載成功之後才清，太晚；ISO 快取三版（windows.iso／windows10.iso／windows11-en.iso）prepare 階段也沒清。阿達拍板：換版本就要先清舊版快取（不保留分區、也不保留舊版快取）。
+- 修法：download-updates.ps1 新增 -Variant（10／11／11EN，prepare .bat 傳入；Win11 繁中與英文共用更新組但 ISO 快取分開）。下載前先刪其他 variant 的 ISO 快取（含 .aria2 殘檔）與其他版 .msu（windows10.0／windows11.0 前綴分辨），逐檔 log 刪了什麼、共釋放多少；同版快取保留命中。DATA\fod 保留不刪：只有 NetFx3 CAB（約 71MB），檔名無版本資訊、分不出 variant。清理後檢查空間：估算本輪需要＝本版 ISO 快取缺失時全額（繁中 5,268,121,600／Win10 5,034,770,432／英文 5,144,817,664 bytes）＋更新組預留（Win11 5.6GB、Win10 2.0GB，扣已快取同版 .msu；同版已有 2 支視為齊全不預留，避免誤擋同版重跑）＋256MB 餘裕；不足就印出 free／need／short 數字直接失敗停下，不開始下載。
+- 驗證：四情境模擬全對（Win10→11EN 刪兩版 ISO＋Win10 更新組、釋放約 12.1GB 後空間足；11繁中→Win10；11EN→11繁中只刪英文 ISO、更新組保留；同版重跑不刪、快取命中）；DATA 真被其他檔案塞滿時明確失敗。download-updates.ps1 純 ASCII、CRLF、無 BOM、括號平衡；VM 無 pwsh，未做 PowerShell parse。未真機驗：重跑英文版應見 [cache] Section 96 removing... 與 [space] DATA free... 兩段 log。kit 需重包（download-updates.ps1＋prepare .bat 在 kit 裡）。
+
+## §97 PowerShell 捷徑與 GeoId 補到所有 profile（2026-12-30）
+
+- 英文版真機輪驗通（2026-12-30 阿達貼回）：IoTEnterpriseS 直裝、26100.10253、en-US、Taipei Standard Time、D: MYDATA、MAS 與 close-rdp-3389.bat 皆 True、Settings 英文。§92／§94–§96 該輪一起驗掉。
+- 尾巴一：Administrator 開始功能表點 PowerShell 報 cannot find `...\Windows PowerShell 5.1.lnk`（繁中輪也有此問題）。根因：Repair-PowerShellShortcut 只修 $env:APPDATA（登入的 user），Administrator profile 沒被碰到。修法：修當前 profile＋user、Administrator、Default（資料夾存在才做），缺就建、已存在不覆蓋，單一 profile 失敗只 log 不擋其他。
+- 尾巴二：Administrator 查 Get-WinHomeLocation 回 GeoId 244。244 是 United States（英文 ISO 預設），台灣是 237。根因：GeoId 是 per-user 設定（HKCU\Control Panel\International\Geo\Nation，REG_SZ），Set-WinHomeLocation 只改當前 user，Administrator 沒被設到；繁中輪同樣受影響（只是沒在 Administrator 查過）。時區 Taipei 是 machine-wide、已正確不動。修法：新增 Set-GeoIdForOtherProfiles，把 Nation=237 寫進 user、Administrator、Default 的 profile hive（已載入走 HKEY_USERS\<SID>，未載入 reg load NTUSER.DAT 寫完 unload），寫後回讀驗證，失敗只 log。
+- 驗證：first-boot-logon.ps1 保留 BOM＋CRLF、括號平衡；VM 無 pwsh，未做 PowerShell parse。未真機驗：下一輪 log 應見 PowerShell shortcut created/already exists for Administrator 與 Region set to Taiwan (GeoId 237...) for Administrator，Administrator 查 Get-WinHomeLocation 應回 237。first-boot 腳本安裝時從 fork 抓，不在 kit 內；kit 仍重包保持一致。
+
+## §98 Win10 MBR 模式在 GPT 碟自動轉 MBR＋prepare bat 去 BOM（2026-12-30）
+
+- 根因：阿達英文版結案後試 Win10 MBR（OS 120GB、223GB GPT 碟），prepare Step 1 被 §80 守門擋下（MBR 模式但系統碟 GPT），重灌未啟動。查證 trans.sh：有 REINSTALL-DATA 時走保留路徑、絕不 mklabel，所以就算 prepare 放行，bios 模式也只會在 GPT 表上建 OS/installer、碟維持 GPT，Legacy 開不了——守門擋下的問題是真的，但叫他手動先轉碟不合理（prepare 還在現行 Windows 上跑、DATA 要先建好下載）。
+- 修法：build-data-partition.ps1 MBR+GPT 改放行並印說明，DATA 照常建在 GPT 碟尾 15GB 下載快取；布局 base 改依目標 BootMode（MBR=1MiB）而非現行表。trans.sh bios＋DATA 保留路徑新增 GPT 偵測：讀 DATA 精確 start/end sector，mklabel msdos 後依序建 OS、installer，再以 -a none 用精確 sector 重建 DATA 分區表項（不格式化、NTFS 與快取不動），重建後驗 blkid label 仍是 REINSTALL-DATA 才繼續。MBR 主分區數：安裝中 OS+installer+DATA=3，裝完 installer 刪掉建 MYDATA 仍 3，不超過 4。UEFI+MBR 維持拒絕（無反向轉換路徑）。>2TiB MBR 拒絕不變。
+- 另 prepare-and-reinstall.bat 開頭 BOM 讓 @echo off 失效、整份腳本逐行 echo（§66 曾去 BOM，後來又被寫回）。去 BOM 後純 ASCII＋chcp 65001＋CRLF；kit 內三支 .bat 全查無 BOM（reinstall.bat 本來無 BOM、中文靠 cp437 設定，prepare GUI bat 純 ASCII）。
+- 驗證：bash -n trans.sh 通過（sh -n 的既有 process substitution 報錯與 head 相同、非本次引入）；parted 輸出 awk 解析模擬（GPT 表、DATA sector 讀取）正確；三情境布局模擬（MBR on GPT／MBR on MBR／UEFI GPT，223GB、OS 120GB）installer 都放得進 DATA 前。VM 無 parted/pwsh，未做實碟轉換與 PowerShell parse。未真機驗：重跑 Win10 MBR，prepare 應印 MBR mode on a GPT disk 說明、trans log 應見 Converting GPT disk to MBR 與 conversion done；裝完韌體要切 Legacy/CSM 才開得了新 Win10。kit 需重包（build-data＋prepare bat 在 kit 內，trans.sh 安裝時從 fork 抓）。
+
+## §99 全驅動備份＋自動安裝、DATA 20GB、修 DONE 誤報（2026-12-30）
+
+- MBR 輪真機驗通（2026-12-30 阿達貼回）：Win10 IoTEnterpriseS 19044.7943、PartitionStyle MBR（GPT 碟自動轉 MBR、DATA 快取保留）、checkpoint UPD1V 重裝後驗證 19044.6093、EDITION Converted to IoTEnterpriseS。§80／§93／§98 該輪驗掉。DONE 卻誤報 WARNING update not applied、Edition: unknown。
+- DONE 誤報根因：Get-EditionText 用 DISM /get-currentedition 輸出比對英文 "Current Edition :"，繁中 DISM 印本地化標籤、regex 對不到回 unknown，DONE 警告條件（marker 存在或 edition 不含 IoTEnterpriseS）被 unknown 觸發。修法：Edition 改讀 registry EditionID；UPD1V 驗證成功時清 upd-failed.marker（重試恢復不留假失敗）。
+- 全驅動備份（阿達要求取代只備網卡）：prepare Step 2 的 backup-nic-driver.ps1 新增 Export-AllDrivers，DISM /online /export-driver 把全部第三方驅動匯出到 DATA\drivers\（先清舊備份），log 套件數與大小，失敗只警告不擋重灌；NIC zip 保留（trans.sh 安裝階段要用）。first-boot DRIVER 階段提前到 FOD 後、UPD 前（網卡先通），pnputil /add-driver DATA\drivers\*.inf /subdirs /install 批次安裝（DATA 以 label 找），log added/failed 數，跨版本失敗屬正常、不擋 DONE；之後照舊刷新 NIC zip。
+- DATA 15GB 改 20GB（阿達拍板，驅動備份要空間）：build-data-partition（target start、-Size、stash 上限 19GB、stash 清單加 drivers）、prepare .bat 與 GUI 估算公式（15360->20480）、download-updates 註解。既有 15GB DATA 起點與新 target 差 5120MiB，觸發既有 rebuild 路徑：快取 stash 到 C:、刪 DATA、碟尾重建 20GB、還原快取，log 說明。
+- 驗證：編碼/BOM/CRLF/括號平衡、跨檔 15GB 常數搜尋、三 variant 布局估算模擬。VM 無 pwsh，未做 PowerShell parse。未真機驗：下一輪 prepare 應見 [drivers] Exporting... 與套件數，first-boot log 應見 [DRIVER] pnputil exit... added/failed，DONE Edition 應印 IoTEnterpriseS 不再誤報。
+
+§87 GUI 選取狀態修復（2026-12-30，阿達錄影實測）：先選版本、再選
+位元後版本 radio 選取消失。根因：WinForms RadioButton 以父容器
+分組，七顆 radio 全直接放在 form 上是同一組，選 x86/x64 就取消
+版本選取。修法：版本與架構 radio 分別放進獨立 Panel 分組，選取
+互不干擾；加「目前選擇」摘要列即時顯示版本／位元／MBR 或 UEFI／
+OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM＋CRLF、
+括號平衡。未真機驗。
