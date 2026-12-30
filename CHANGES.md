@@ -981,3 +981,10 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - 修法：first-boot 建 MYDATA 前 Resolve-DriveLetterD——D: 若不是 OS 碟上的 MYDATA，把它移到下一個可用字母（E-Z，避開使用中含 DATA 當下代號），只改代號不動資料、log 明寫哪顆碟哪個分區 D->X；主線用 Set-Partition -NewDriveLetter，Win7 無 Storage module 用 diskpart remove/assign letter。MYDATA 建後驗證代號 D、標籤 MYDATA、在 OS 碟，失敗 log 警告。MAS/dControl/close-rdp/HEU 放置前加驗 D 標籤必須 MYDATA，防放錯碟。
 - prepare build-data-partition 新增 Write-LetterMap：開始與每次刪分區後 log 全部代號對應碟/分區/標籤，代號遞補看得見。
 - 未真機驗。
+
+## §105 Win7 移除 MAS（2026-12-30）
+
+- 阿達明訂 Win7 不需要 Microsoft-Activation-Script-chts.zip（主線 MAS 不動）。
+- prepare Step 4b 改跑 cache-heu.ps1（原 download-mas.ps1 的 HEU 部分獨立出來）：不再下載 MAS；DATA\cache\ 既有 MAS zip 主動刪除。build-data §100 清其他版本快取 pattern 加 cache\Microsoft-Activation-Script-chts.zip，stash 不保留它；DATA 識別 marker 改 cache\HEU_KMS_Activator.zip。
+- first-boot-win7 移除 Install-MasSpareCopy 與 DONE 階段呼叫，不再解壓 MAS 到 C:\Microsoft-Activation-Script-chts。HEU 保留（§101）。
+- 未真機驗。

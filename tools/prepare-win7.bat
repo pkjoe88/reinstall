@@ -11,10 +11,10 @@ REM   partition during the reinstall
 REM   Step 2. Back up ALL drivers (plus NIC zip) into DATA
 REM   Step 3. Download the latest cumulative update into DATA\updates
 REM   Step 4. Check NetFx3 CAB cache in DATA\fod (no download; zh-TW ISO)
-REM   Step 4b. Download Microsoft-Activation-Script-chts into the DATA
-REM   cache (best-effort; first-boot extracts it to
-REM   D:\Microsoft-Activation-Script-chts\ after the reinstall,
-REM   because the prepare-time D: partition is deleted by trans.sh)
+REM   Step 4b. Cache HEU_KMS_Activator.zip into the DATA cache
+REM   (best-effort; first-boot extracts it to D:\HEU_KMS_Activator\
+REM   after the reinstall, because the prepare-time D: partition
+REM   is deleted by trans.sh. Section 105: Win7 carries no MAS.)
 REM   Step 5. Generate a fresh ISO download link
 REM   Step 6. Run reinstall.bat
 REM If any step fails, the script stops and does NOT start the reinstall.
@@ -111,7 +111,7 @@ if not exist "%TOOLS_DIR%build-data-partition.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%backup-preserved-d.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%backup-nic-driver.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%download-win7-extras.ps1" goto :missing_files
-if not exist "%TOOLS_DIR%download-mas.ps1" goto :missing_files
+if not exist "%TOOLS_DIR%cache-heu.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%setup-line-notify.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%get-iso-link.ps1" goto :missing_files
 if not exist "%REINSTALL_BAT%" goto :missing_files
@@ -252,16 +252,15 @@ call :log "[3/5] Win7 extras are ready."
 REM --- Step 4: check FoD cache ---
 call :log "[4/5] No FoD step for Win7; skipped."
 
-REM --- Step 4b: cache the MAS spare copy in DATA (best-effort) ---
-REM Section 39: the user wants D:\Microsoft-Activation-Script-chts\
-REM present after the install. Downloading to D: now is pointless:
-REM trans.sh deletes every non-DATA partition during the reinstall.
-REM So the zip goes into the DATA cache and first-boot extracts it
-REM to D: in the DONE stage. A failure here never stops the flow:
-REM download-mas.ps1 logs a WARNING and exits 0.
-call :log "[4b/5] Caching Microsoft-Activation-Script-chts in DATA (best-effort)..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%download-mas.ps1"
-call :log "[4b/5] MAS spare copy step done. See the lines above for cached or WARNING."
+REM --- Step 4b: cache the HEU spare copy in DATA (best-effort) ---
+REM Section 101/105: the user-supplied HEU_KMS_Activator.zip goes
+REM into the DATA cache and first-boot extracts it to D: in the
+REM DONE stage (never executed). Win7 carries no MAS; cache-heu.ps1
+REM also deletes any stale MAS zip from the DATA cache. A failure
+REM here never stops the flow: it logs a WARNING and exits 0.
+call :log "[4b/5] Caching HEU_KMS_Activator.zip in DATA (best-effort)..."
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%cache-heu.ps1"
+call :log "[4b/5] HEU spare copy step done. See the lines above for cached or WARNING."
 call :log "[4c/5] LINE completion notification setup (optional, blank to skip)..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%setup-line-notify.ps1"
 call :log "[4c/5] LINE setup step done."
@@ -305,7 +304,7 @@ exit /b 1
 
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
-call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-win7-extras.ps1, download-mas.ps1, setup-line-notify.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-win7-extras.ps1, cache-heu.ps1, setup-line-notify.ps1, get-iso-link.ps1, and ..\reinstall.bat."
 exit /b 1
 
 :fail_defender

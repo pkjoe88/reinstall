@@ -116,12 +116,14 @@ function Get-TreeBytes([string]$Path) {
 # clears first). Win7 keeps win7\, drivers, fod, line-notify and
 # the NIC zip and cache\HEU_KMS_Activator.zip (section 101,
 # user-supplied, Win7 only; patterns below never match it);
-# Win10/11 ISO caches and windows10/11 .msu go.
+# Win10/11 ISO caches and windows10/11 .msu go. Section 105:
+# Win7 does not carry MAS, so a stale MAS zip in DATA\cache\
+# is dropped here too (never stashed or restored).
 function Remove-OtherVariantCache([string]$DataRoot, [string]$Variant) {
     if ([string]::IsNullOrEmpty($Variant)) { return }
     $patterns = @()
     if ($Variant -eq "WIN7") {
-        $patterns = @("cache\windows*.iso", "cache\windows*.iso.aria2", "updates\windows10*.msu", "updates\windows11*.msu")
+        $patterns = @("cache\windows*.iso", "cache\windows*.iso.aria2", "updates\windows10*.msu", "updates\windows11*.msu", "cache\Microsoft-Activation-Script-chts.zip")
     } elseif ($Variant -eq "WIN10") {
         $patterns = @("cache\windows11*.iso", "updates\windows11*.msu", "win7")
     } else {
@@ -274,7 +276,7 @@ try {
     # sized on a wrong estimate (Win11 update ~1 GB); the real
     # Win11 .msu is 4.4 GiB and the ISO cache 4.9 GiB, so one
     # Win11 cache set alone needs over 9.3 GiB before fod/driver/
-    # MAS plus the full driver backup (DATA\drivers, section 99).
+    # HEU plus the full driver backup (DATA\drivers, section 99).
     # 20 GB holds one version set plus drivers with margin.
     $dataTargetStartMiB = $diskTotalMiB - 20480
     Write-Host ("      System disk: number {0}, {1}, {2} MiB total (section 103: C: partition {3} is on disk {4}; only this disk is touched, other disks are never modified)." -f $disk.Number, $disk.PartitionStyle, $diskTotalMiB, $sysPart.PartitionNumber, $sysPart.DiskNumber)
@@ -458,7 +460,7 @@ try {
     # of shrinking. Markers are files/folders only this flow creates.
     if (-not $PreserveLast) {
         $lastRoot = ("{0}:\" -f $last.DriveLetter)
-        $markers = @("cache\windows.iso", "line-notify.json", "fod", "updates", "intel-nic-driver.zip", "Microsoft-Activation-Script-chts")
+        $markers = @("cache\windows.iso", "line-notify.json", "fod", "updates", "intel-nic-driver.zip", "cache\HEU_KMS_Activator.zip")
         $foundMarkers = @($markers | Where-Object { Test-Path (Join-Path $lastRoot $_) })
         if ($foundMarkers.Count -ge 2) {
             Write-Host ("[5/6] {0}: has no REINSTALL-DATA label but carries DATA markers ({1}). Relabelling it as REINSTALL-DATA..." -f $last.DriveLetter, ($foundMarkers -join ", "))

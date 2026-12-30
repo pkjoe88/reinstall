@@ -260,29 +260,6 @@ function Invoke-UpdateStage {
     Set-Content -Path $resultFile -Value $summary -Encoding ascii -Force
     Set-State "DONE"
 }
-function Install-MasSpareCopy {
-    $drive = Get-DataDrive
-    if ($null -eq $drive) { return }
-    $zip = ("{0}:\cache\Microsoft-Activation-Script-chts.zip" -f $drive)
-    if (-not (Test-Path $zip)) { Write-Log "[MAS] No cached zip; skipped."; return }
-    $dest = "C:\Microsoft-Activation-Script-chts"
-    $stage = "C:\.mas-staging"
-    try {
-        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path $stage | Out-Null
-        # No Expand-Archive on Win7; Shell.Application COM unzip.
-        $shell = New-Object -ComObject Shell.Application
-        $zipNs = $shell.NameSpace($zip)
-        $destNs = $shell.NameSpace($stage)
-        $destNs.CopyHere($zipNs.Items(), 0x14)
-        $inner = Get-ChildItem $stage | Where-Object { $_.PSIsContainer } | Select-Object -First 1
-        if ($null -eq $inner) { throw "zip has no top-level folder" }
-        if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
-        Move-Item $inner.FullName $dest
-        Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Log ("[MAS] Spare copy placed at {0}." -f $dest)
-    } catch { Write-Log ("[MAS] WARNING: {0}" -f $_.Exception.Message) }
-}
 function Resolve-DriveLetterD {
     # Section 104 (Win7): D: must end up as MYDATA on the OS disk.
     # After prepare deletes old MYDATA/DATA, Windows can hand D:
@@ -353,7 +330,6 @@ function Install-HeuCopy {
 function Invoke-DoneStage {
     Write-Log "[DONE] Win7 first-boot automation finished."
     & schtasks.exe /delete /tn $TaskName /f 2>&1 | Out-Null
-    try { Install-MasSpareCopy } catch { Write-Log ("[MAS] WARNING: {0}" -f $_.Exception.Message) }
     $os = Get-WmiObject Win32_OperatingSystem
     $edition = $os.Caption
     $act = "Activation: unknown"
