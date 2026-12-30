@@ -204,7 +204,7 @@ set "PRESERVE_FLAG="
 
 REM --- Step 1: build DATA ---
 call :log "[1/5] Building the REINSTALL-DATA partition..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% -BootMode %BOOTMODE% %PRESERVE_FLAG%
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%build-data-partition.ps1" -OsSizeGb %OS_SIZE% -BootMode %BOOTMODE% -Variant WIN7 %PRESERVE_FLAG%
 if errorlevel 1 goto :fail_data
 call :log "[1/5] REINSTALL-DATA partition is ready."
 

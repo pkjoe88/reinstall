@@ -3,7 +3,10 @@
 # Invoke-RestMethod, no ConvertFrom-Json, no Expand-Archive.
 # Disk work goes through diskpart + WMI. Stages resume across
 # reboots via a scheduled task, same pattern as first-boot-setup.ps1.
-# Stages: TLS -> MUI -> DRIVER -> DONE. Pure ASCII, CRLF.
+# Stages: TLS -> MUI -> DRIVER -> UPDATE -> DONE. Pure ASCII, CRLF.
+# Section 100: UPDATE installs the official Microsoft chain in
+# DATA\win7\updates (to Jan 2020 KB4534310) one package per
+# reboot-resume step; failures log and never block DONE.
 # Section 99: DRIVER installs the full DATA\drivers backup with a
 # per-INF timeout; cross-version failures are logged, never block.
 $ErrorActionPreference = "Continue"
@@ -11,7 +14,7 @@ $TaskName = "FirstBootWin7"
 $StateDir = "C:\first-boot-automation"
 $StateFile = Join-Path $StateDir "win7-state.txt"
 $LogFile = Join-Path $StateDir "first-boot-win7.log"
-$Stages = @("TLS", "MUI", "DRIVER", "DONE")
+$Stages = @("TLS", "MUI", "DRIVER", "UPDATE", "DONE")
 if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Force -Path $StateDir | Out-Null }
 
 function Write-Log {
@@ -146,7 +149,7 @@ function Invoke-MuiStage {
 }
 function Invoke-DriverStage {
     $drive = Get-DataDrive
-    if ($null -eq $drive) { Write-Log "[DRIVER] No DATA; skipped."; Set-State "DONE"; return }
+    if ($null -eq $drive) { Write-Log "[DRIVER] No DATA; skipped."; Set-State "UPDATE"; return }
     $roots = @()
     foreach ($d in @("drivers", "nic-driver", "driver-backup")) {
         $p = ("{0}:\{1}" -f $drive, $d)
@@ -189,6 +192,72 @@ function Invoke-DriverStage {
         Write-Log ("[DRIVER] pnputil {0} exit {1}." -f $inf.Name, $code)
     }
     Write-Log ("[DRIVER] Done: {0} installed/added, {1} failed (cross-version is normal), {2} timed out." -f $okCount, $failCount, $timeoutCount)
+    Set-State "UPDATE"
+}
+function Invoke-UpdateStage {
+    # Section 100: install DATA\win7\updates\*.msu in name order.
+    # Progress marker lists finished packages; a 3010 (or any
+    # success on the big rollups) reboots and resumes, so each
+    # package lands on a clean servicing state. wusa exit codes:
+    # 0 ok, 3010 reboot required, 2359302 already installed,
+    # 2149842967 (0x80240017) not applicable. Failures are logged
+    # and skipped; DONE is never blocked. Embedded Standard 7
+    # takes the same packages; not-applicable ones just log.
+    $drive = Get-DataDrive
+    $resultFile = Join-Path $StateDir "update-result.txt"
+    if ($null -eq $drive) {
+        Write-Log "[UPDATE] No DATA; skipped."
+        Set-Content -Path $resultFile -Value "skipped (no DATA)" -Encoding ascii -Force
+        Set-State "DONE"; return
+    }
+    $updDir = ("{0}:\win7\updates" -f $drive)
+    $pkgs = @()
+    if (Test-Path $updDir) { $pkgs = @(Get-ChildItem $updDir -Filter "*.msu" | Sort-Object Name) }
+    if ($pkgs.Count -eq 0) {
+        Write-Log "[UPDATE] No update packages in DATA win7 updates; skipped."
+        Set-Content -Path $resultFile -Value "skipped (no packages)" -Encoding ascii -Force
+        Set-State "DONE"; return
+    }
+    $doneFile = Join-Path $StateDir "update-done.txt"
+    $done = @()
+    if (Test-Path $doneFile) { $done = @(Get-Content $doneFile | Where-Object { $_ -ne "" }) }
+    $failFile = Join-Path $StateDir "update-failed.txt"
+    foreach ($pkg in $pkgs) {
+        if ($done -contains $pkg.Name) { continue }
+        Write-Log ("[UPDATE] Installing {0}..." -f $pkg.Name)
+        $code = $null
+        try {
+            $proc = Start-Process wusa.exe -ArgumentList ('"{0}" /quiet /norestart' -f $pkg.FullName) -Wait -PassThru
+            $code = $proc.ExitCode
+        } catch {
+            Write-Log ("[UPDATE] {0} failed to run: {1}" -f $pkg.Name, $_.Exception.Message)
+            Add-Content -Path $failFile -Value $pkg.Name -Encoding ascii
+            Add-Content -Path $doneFile -Value $pkg.Name -Encoding ascii
+            continue
+        }
+        Write-Log ("[UPDATE] {0} wusa exit {1}." -f $pkg.Name, $code)
+        if ($code -ne 0 -and $code -ne 3010 -and $code -ne 2359302) {
+            Add-Content -Path $failFile -Value ("{0} exit {1}" -f $pkg.Name, $code) -Encoding ascii
+        }
+        Add-Content -Path $doneFile -Value $pkg.Name -Encoding ascii
+        $remaining = @($pkgs | Where-Object { ($done -notcontains $_.Name) -and ($_.Name -ne $pkg.Name) })
+        if ($remaining.Count -gt 0) {
+            Write-Log ("[UPDATE] Rebooting before next package ({0} left)." -f $remaining.Count)
+            Set-State "UPDATE"
+            Register-ResumeTask
+            & shutdown.exe /r /t 5 /c "Win7 first-boot: update stage reboot" | Out-Null
+            exit 0
+        }
+    }
+    $failed = @()
+    if (Test-Path $failFile) { $failed = @(Get-Content $failFile | Where-Object { $_ -ne "" }) }
+    if ($failed.Count -eq 0) {
+        $summary = ("updated to Jan 2020 rollup KB4534310 ({0} packages)" -f $pkgs.Count)
+    } else {
+        $summary = ("update chain finished with {0} failure(s): {1}" -f $failed.Count, ($failed -join "; "))
+    }
+    Write-Log ("[UPDATE] Done: {0}." -f $summary)
+    Set-Content -Path $resultFile -Value $summary -Encoding ascii -Force
     Set-State "DONE"
 }
 function Install-MasSpareCopy {
@@ -229,7 +298,10 @@ function Invoke-DoneStage {
             else { $act = ("Activation: status {0}" -f $prod.LicenseStatus) }
         }
     } catch { }
-    [void](Send-LineNotify -Text ("Reinstall done: {0} Win7 first-boot DONE ({1}). Edition: {2}. {3}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $edition, $act))
+    $updResult = "update: unknown"
+    $updFile = Join-Path $StateDir "update-result.txt"
+    if (Test-Path $updFile) { $updResult = ("update: {0}" -f (Get-Content $updFile -Raw).Trim()) }
+    [void](Send-LineNotify -Text ("Reinstall done: {0} Win7 first-boot DONE ({1}). Edition: {2}. {3}. {4}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $edition, $act, $updResult))
     # Section 86 rule: token file must not stay on DATA.
     $drive = Get-DataDrive
     if ($null -ne $drive) {
@@ -284,6 +356,7 @@ Write-Log ("Win7 first-boot stage: {0}" -f $stage)
 switch ($stage) {
     "TLS"    { Invoke-TlsStage }
     "MUI"    { Invoke-MuiStage }
-    "DRIVER" { Invoke-DriverStage; Invoke-DoneStage }
+    "DRIVER" { Invoke-DriverStage; Invoke-UpdateStage; Invoke-DoneStage }
+    "UPDATE" { Invoke-UpdateStage; Invoke-DoneStage }
     "DONE"   { Write-Log "Already DONE; nothing to do." }
 }

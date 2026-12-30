@@ -953,3 +953,8 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 互不干擾；加「目前選擇」摘要列即時顯示版本／位元／MBR 或 UEFI／
 OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM＋CRLF、
 括號平衡。未真機驗。
+
+## §100 DATA rebuild 修復＋Win7 自動更新（2026-12-30，win7 分支）
+- DATA rebuild 失敗根因：New-Partition 在碟尾 offset 用恰好 20GB，磁碟大小 floor 到 MiB 後可能超出實碟尾不到 1MiB，報 Not enough available capacity。改以實碟剩餘 bytes-1MiB 為上限。stash 前先清其他版本快取（Win7 清 cache\windows*.iso、windows10/11 .msu，§96 原則）、先算保留量 vs C: 可用空間不足明確報差額；失敗殘留 C:\prepare-data-stash 下次重跑自動還原進 DATA。主線同病一併修（main 分支）。
+- Win7 自動更新（阿達批准）：prepare 下載官方微軟更新鏈到 DATA\win7\updates（KB3020369→KB3125574 便利彙總→KB3172605→KB4490628→KB4474419 v3 SHA-2→KB4536952 x64→KB4534310 2020-01 最後免費每月彙總），URL 全微軟主機、大小逐檔核對；first-boot 新增 UPDATE 階段逐支 wusa 安裝、每支重開續裝、失敗 log 不擋 DONE、DONE LINE 註明更新結果。2020-01 後 ESU 需付費金鑰未含；不用 Simplix 第三方包。Embedded 同鏈、不適用者 log 跳過。
+- 未真機驗。
