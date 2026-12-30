@@ -975,3 +975,9 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 ## §103 DATA 建立容量失敗重試＋只動 OS 碟（2026-12-30）
 - 同主線 §103：三條建立路徑統一 New-DataPartition，byte 精算留餘量、刷新後查 LargestFreeExtent 封頂、失敗重試一次；系統碟以 C: 為準 log 證據，其他碟不動。
 - 未真機驗。
+
+## §104 磁碟代號衝突：D: 被第二顆碟佔走（2026-12-30）
+- 真機現況：兩顆 240GB MBR，Disk0（OS 碟）C 120GB＋E REINSTALL-DATA 20GB＋中間約 83GB 未配置；Disk1 整顆原本 E 代號，舊 D（MYDATA）被刪後自動遞補成 D。first-boot 建 MYDATA 要用 D:，會衝突或建錯。
+- 修法：first-boot 建 MYDATA 前 Resolve-DriveLetterD——D: 若不是 OS 碟上的 MYDATA，把它移到下一個可用字母（E-Z，避開使用中含 DATA 當下代號），只改代號不動資料、log 明寫哪顆碟哪個分區 D->X；主線用 Set-Partition -NewDriveLetter，Win7 無 Storage module 用 diskpart remove/assign letter。MYDATA 建後驗證代號 D、標籤 MYDATA、在 OS 碟，失敗 log 警告。MAS/dControl/close-rdp/HEU 放置前加驗 D 標籤必須 MYDATA，防放錯碟。
+- prepare build-data-partition 新增 Write-LetterMap：開始與每次刪分區後 log 全部代號對應碟/分區/標籤，代號遞補看得見。
+- 未真機驗。

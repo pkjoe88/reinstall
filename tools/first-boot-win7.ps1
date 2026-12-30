@@ -283,6 +283,37 @@ function Install-MasSpareCopy {
         Write-Log ("[MAS] Spare copy placed at {0}." -f $dest)
     } catch { Write-Log ("[MAS] WARNING: {0}" -f $_.Exception.Message) }
 }
+function Resolve-DriveLetterD {
+    # Section 104 (Win7): D: must end up as MYDATA on the OS disk.
+    # After prepare deletes old MYDATA/DATA, Windows can hand D:
+    # to a partition on ANOTHER disk (2026-12-30: second disk was
+    # E:, became D:). Move it to the next free letter via diskpart
+    # (Win7 has no Storage module / Set-Partition). Letter only;
+    # data on the other disk is never touched.
+    param([int]$DiskNum)
+    $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
+    if ($null -eq $dVol) { return $true }
+    $dPart = Get-WmiObject -Query "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='D:'} WHERE AssocClass=Win32_LogicalDiskToPartition" -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (($null -ne $dPart) -and ($dPart.DiskIndex -eq $DiskNum) -and ($dVol.Label -eq "MYDATA")) {
+        Write-Log "[DONE] Section 104: D: is already MYDATA on the OS disk."
+        return $true
+    }
+    $used = @(Get-WmiObject Win32_LogicalDisk -ErrorAction SilentlyContinue | ForEach-Object { $_.DeviceID.TrimEnd(":") })
+    $newLetter = $null
+    foreach ($cand in @("E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z")) {
+        if ($used -notcontains $cand) { $newLetter = $cand; break }
+    }
+    if ($null -eq $newLetter) {
+        Write-Log "[DONE] WARNING: Section 104: D: is taken and no free letter E-Z to move it to; MYDATA may fail."
+        return $false
+    }
+    $where = if ($null -ne $dPart) { "disk {0} partition {1}" -f $dPart.DiskIndex, ($dPart.Index + 1) } else { "unknown disk" }
+    [void](Invoke-Diskpart @("select volume D", "remove letter=D", ("assign letter={0}" -f $newLetter)))
+    Write-Log ("[DONE] Section 104: D: was '{0}' on {1} (not MYDATA on OS disk {2}); moved letter D: -> {3}: via diskpart (letter only, data untouched) so MYDATA can take D:." -f $dVol.Label, $where, $DiskNum, $newLetter)
+    return $true
+}
+
 function Install-HeuCopy {
     # Section 101 (Win7 only): extract the user-supplied
     # HEU_KMS_Activator.zip cached in DATA\cache\ to
@@ -296,7 +327,7 @@ function Install-HeuCopy {
     if (-not (Test-Path $zip)) { Write-Log "[HEU] No cached zip; skipped."; return }
     $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
     if ($null -eq $dVol) { Write-Log "[HEU] No D: volume (MYDATA not created); skipped."; return }
-    if ($dVol.Label -eq "REINSTALL-DATA") { Write-Log "[HEU] WARNING: D: is REINSTALL-DATA; skipped."; return }
+    if ($dVol.Label -ne "MYDATA") { Write-Log ("[HEU] WARNING: D: label is '{0}', not MYDATA (section 104); skipped." -f $dVol.Label); return }
     $dest = "D:\HEU_KMS_Activator"
     $stage = "C:\.heu-staging"
     try {
@@ -369,14 +400,25 @@ function Invoke-DoneStage {
                 Write-Log "[DONE] Installer partition deleted."
             }
         }
+        [void](Resolve-DriveLetterD -DiskNum $diskNum)
         $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
-        if ($null -eq $dVol) {
+        if (($null -ne $dVol) -and ($dVol.Label -eq "MYDATA")) {
+            Write-Log "[DONE] D: MYDATA already exists; creation skipped."
+        } elseif ($null -eq $dVol) {
             [void](Invoke-Diskpart @(
                 ("select disk {0}" -f $diskNum),
                 "create partition primary",
                 "format quick fs=ntfs label=MYDATA",
                 "assign letter=D"))
             Write-Log "[DONE] D: MYDATA creation attempted via diskpart."
+            $verifyVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
+            $verifyPart = Get-WmiObject -Query "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='D:'} WHERE AssocClass=Win32_LogicalDiskToPartition" -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if (($null -ne $verifyVol) -and ($verifyVol.Label -eq "MYDATA") -and ($null -ne $verifyPart) -and ($verifyPart.DiskIndex -eq $diskNum)) {
+                Write-Log ("[DONE] Section 104 verified: D: MYDATA is on OS disk {0}." -f $diskNum)
+            } else {
+                Write-Log "[DONE] WARNING: Section 104 verify failed: D: is not MYDATA on the OS disk."
+            }
         }
         # Section 101: HEU copy to D: while DATA still has a letter.
         try { Install-HeuCopy } catch { Write-Log ("[HEU] WARNING: {0}" -f $_.Exception.Message) }
