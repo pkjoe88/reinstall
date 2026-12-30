@@ -163,34 +163,55 @@ function Set-TaskbarAndNotificationSettings {
     }
 }
 
-# Windows PowerShell 5.1 Start menu shortcut. The root account's
-# Start menu is missing "Windows PowerShell 5.1.lnk" (clicking it
+# Windows PowerShell 5.1 Start menu shortcut. A profile's Start
+# menu can be missing "Windows PowerShell 5.1.lnk" (clicking it
 # errors "Windows cannot find ...\Windows PowerShell 5.1.lnk"),
 # even though powershell.exe itself runs fine from Win+R. Recreate
 # the shortcut with WScript.Shell (do not copy one from elsewhere;
-# it may not exist there). The path uses $env:APPDATA, which is the
-# logging-on user's profile (root), so no username is hard-coded.
-# Idempotent: skips if the shortcut already exists. A failure is
-# logged and skipped. WorkingDirectory is the user profile, same
-# as the stock shortcut (it opens in the home directory).
+# it may not exist there). Section 97: this used to repair only
+# $env:APPDATA (the logging-on user), so the Administrator profile
+# kept the broken shortcut (seen live 2026-12-30 on the English
+# round; the zh-TW rounds had the same gap). Repair the current
+# profile plus user, Administrator and Default (when the profile
+# folder exists), so every account this install creates is
+# covered. Idempotent: skips a profile whose shortcut already
+# exists, never overwrites. A failure on one profile is logged
+# and does not block the others. WorkingDirectory is that
+# profile's home folder, same as the stock shortcut.
 function Repair-PowerShellShortcut {
-    try {
-        $folder = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Windows PowerShell"
-        $lnk = Join-Path $folder "Windows PowerShell 5.1.lnk"
-        if (Test-Path $lnk) {
-            Write-Log "PowerShell shortcut already exists; nothing to do."
-            return
+    $profiles = @()
+    if ($env:APPDATA -and $env:USERPROFILE) {
+        $profiles += @{ Name = $env:USERNAME; AppData = $env:APPDATA; Home = $env:USERPROFILE }
+    }
+    foreach ($name in @("user", "Administrator", "Default")) {
+        $homeDir = Join-Path $env:SystemDrive ("Users\" + $name)
+        if (Test-Path $homeDir) {
+            $profiles += @{ Name = $name; AppData = (Join-Path $homeDir "AppData\Roaming"); Home = $homeDir }
         }
-        if (-not (Test-Path $folder)) { New-Item -Path $folder -ItemType Directory -Force | Out-Null }
-        $target = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-        $shell = New-Object -ComObject WScript.Shell
-        $sc = $shell.CreateShortcut($lnk)
-        $sc.TargetPath = $target
-        $sc.WorkingDirectory = $env:USERPROFILE
-        $sc.Save()
-        Write-Log "PowerShell shortcut created."
-    } catch {
-        Write-Log ("WARNING: could not create PowerShell shortcut: {0}" -f $_.Exception.Message)
+    }
+    $seen = @{}
+    foreach ($prof in $profiles) {
+        try {
+            $folder = Join-Path $prof.AppData "Microsoft\Windows\Start Menu\Programs\Windows PowerShell"
+            $lnk = Join-Path $folder "Windows PowerShell 5.1.lnk"
+            $key = $lnk.ToLowerInvariant()
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            if (Test-Path $lnk) {
+                Write-Log ("PowerShell shortcut already exists for {0}; nothing to do." -f $prof.Name)
+                continue
+            }
+            if (-not (Test-Path $folder)) { New-Item -Path $folder -ItemType Directory -Force | Out-Null }
+            $target = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+            $shell = New-Object -ComObject WScript.Shell
+            $sc = $shell.CreateShortcut($lnk)
+            $sc.TargetPath = $target
+            $sc.WorkingDirectory = $prof.Home
+            $sc.Save()
+            Write-Log ("PowerShell shortcut created for {0}." -f $prof.Name)
+        } catch {
+            Write-Log ("WARNING: could not create PowerShell shortcut for {0}: {1}" -f $prof.Name, $_.Exception.Message)
+        }
     }
 }
 
@@ -619,6 +640,82 @@ function Set-AutoLogonRegistry {
 # below: when the language is already zh-TW the old code exited
 # before even Set-Culture. Idempotent; each setting is logged
 # and a failure is skipped, never blocking the rest.
+# GeoId for the other profiles (section 97). Set-WinHomeLocation
+# only changes the current user's home location (GeoId is a
+# per-user setting, HKCU\Control Panel\International\Geo\Nation,
+# REG_SZ), so the Administrator profile kept the install image's
+# default: 244 (United States) on the English round, checked live
+# 2026-12-30; zh-TW rounds had the same gap. Write Nation=237
+# (Taiwan) into the user, Administrator and Default profile hives
+# directly: through HKEY_USERS\<SID> when that profile is loaded,
+# otherwise by loading its NTUSER.DAT under a temporary key and
+# unloading it again. The current user is skipped (the cmdlet
+# above already handled it). Each profile is read back after the
+# write; a failure is logged and never blocks the rest.
+function Set-GeoIdForOtherProfiles {
+    $targets = @()
+    try {
+        $profileList = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
+        foreach ($sub in (Get-ChildItem $profileList -ErrorAction Stop)) {
+            $imagePath = (Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue).ProfileImagePath
+            if (-not $imagePath) { continue }
+            $imagePath = [Environment]::ExpandEnvironmentVariables($imagePath)
+            $name = Split-Path $imagePath -Leaf
+            if ($name -in @("user", "Administrator")) {
+                $targets += @{ Name = $name; Sid = $sub.PSChildName; Home = $imagePath }
+            }
+        }
+    } catch {
+        Write-Log ("WARNING: could not enumerate profiles for GeoId: {0}" -f $_.Exception.Message)
+    }
+    $defaultHome = Join-Path $env:SystemDrive "Users\Default"
+    if (Test-Path (Join-Path $defaultHome "NTUSER.DAT")) {
+        $targets += @{ Name = "Default"; Sid = $null; Home = $defaultHome }
+    }
+    foreach ($t in $targets) {
+        if ($t.Name -eq $env:USERNAME) { continue }
+        $loadedKey = $null
+        try {
+            $hiveRoot = $null
+            if ($t.Sid -and (Test-Path ("Registry::HKEY_USERS\" + $t.Sid))) {
+                $hiveRoot = "Registry::HKEY_USERS\" + $t.Sid
+            } else {
+                $dat = Join-Path $t.Home "NTUSER.DAT"
+                if (-not (Test-Path $dat)) {
+                    Write-Log ("GeoId: profile {0} has no NTUSER.DAT; skipping." -f $t.Name)
+                    continue
+                }
+                $loadedKey = "FirstBootGeoTemp"
+                & reg.exe load ("HKU\" + $loadedKey) $dat | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw ("reg load failed with exit code {0}" -f $LASTEXITCODE) }
+                $hiveRoot = "Registry::HKEY_USERS\" + $loadedKey
+            }
+            $geoKey = $hiveRoot + "\Control Panel\International\Geo"
+            if (-not (Test-Path $geoKey)) { New-Item -Path $geoKey -Force | Out-Null }
+            $before = (Get-ItemProperty $geoKey -ErrorAction SilentlyContinue).Nation
+            if ($before -eq "237") {
+                Write-Log ("Region already Taiwan (GeoId 237) for {0}; nothing to do." -f $t.Name)
+            } else {
+                Set-ItemProperty -Path $geoKey -Name "Nation" -Value "237" -Type String -ErrorAction Stop
+                $after = (Get-ItemProperty $geoKey -ErrorAction Stop).Nation
+                if ($after -ne "237") { throw ("read-back Nation is {0}, expected 237" -f $after) }
+                Write-Log ("Region set to Taiwan (GeoId 237, was {0}) for {1}." -f $before, $t.Name)
+            }
+        } catch {
+            Write-Log ("WARNING: could not set GeoId for {0}: {1}" -f $t.Name, $_.Exception.Message)
+        } finally {
+            if ($loadedKey) {
+                [GC]::Collect()
+                Start-Sleep -Milliseconds 200
+                & reg.exe unload ("HKU\" + $loadedKey) | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Log ("WARNING: could not unload temporary GeoId hive for {0} (exit {1}); it will clear at reboot." -f $t.Name, $LASTEXITCODE)
+                }
+            }
+        }
+    }
+}
+
 function Set-RegionTimeZoneAndCulture {
     try {
         $geoId = (Get-WinHomeLocation).GeoId
@@ -631,6 +728,7 @@ function Set-RegionTimeZoneAndCulture {
     } catch {
         Write-Log ("WARNING: could not set region: {0}" -f $_.Exception.Message)
     }
+    Set-GeoIdForOtherProfiles
     try {
         $tzId = (Get-TimeZone).Id
         if ($tzId -eq "Taipei Standard Time") {
