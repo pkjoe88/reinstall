@@ -958,3 +958,10 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - DATA rebuild 失敗根因：New-Partition 在碟尾 offset 用恰好 20GB，磁碟大小 floor 到 MiB 後可能超出實碟尾不到 1MiB，報 Not enough available capacity。改以實碟剩餘 bytes-1MiB 為上限。stash 前先清其他版本快取（Win7 清 cache\windows*.iso、windows10/11 .msu，§96 原則）、先算保留量 vs C: 可用空間不足明確報差額；失敗殘留 C:\prepare-data-stash 下次重跑自動還原進 DATA。主線同病一併修（main 分支）。
 - Win7 自動更新（阿達批准）：prepare 下載官方微軟更新鏈到 DATA\win7\updates（KB3020369→KB3125574 便利彙總→KB3172605→KB4490628→KB4474419 v3 SHA-2→KB4536952 x64→KB4534310 2020-01 最後免費每月彙總），URL 全微軟主機、大小逐檔核對；first-boot 新增 UPDATE 階段逐支 wusa 安裝、每支重開續裝、失敗 log 不擋 DONE、DONE LINE 註明更新結果。2020-01 後 ESU 需付費金鑰未含；不用 Simplix 第三方包。Embedded 同鏈、不適用者 log 跳過。
 - 未真機驗。
+
+## §101 HEU_KMS_Activator 放 D 槽（Win7 only，2026-12-30）
+
+- 阿達提供自己的 HEU_KMS_Activator.zip（4,656,471 bytes，內含 HEU_KMS_Activator_v65.0.2.exe），要求每次 Win7 重灌裝完自動移到 D 槽、不自動執行，比照 MAS（§89）；Win10/Win11 主線不用，不動 main。
+- zip 只放進 win7 kit 的 tools\ 與 DATA\cache\，不推上 GitHub 公開 repo（fork 只推腳本邏輯）。prepare Step 4b 的 download-mas.ps1 順帶把 kit 內的 zip 複製到 DATA\cache\HEU_KMS_Activator.zip；找不到 zip 就 log 跳過、不擋流程。DATA rebuild stash 的 cache\ 整包保留、§100 清其他版本快取的 pattern（windows*.iso／windows10/11 .msu）不會刪到它。
+- first-boot-win7 DONE 階段在 D: MYDATA 建好後、DATA 隱藏前，用 Shell.Application COM 解壓（Win7 無 Expand-Archive）到 D:\HEU_KMS_Activator\，驗 exe 存在；失敗 log 不擋 DONE，絕不自動執行。
+- 未真機驗：下一輪 prepare 應見 [HEU] Cached...，first-boot log 應見 [HEU] Copy placed at D:\HEU_KMS_Activator。

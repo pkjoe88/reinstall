@@ -283,6 +283,42 @@ function Install-MasSpareCopy {
         Write-Log ("[MAS] Spare copy placed at {0}." -f $dest)
     } catch { Write-Log ("[MAS] WARNING: {0}" -f $_.Exception.Message) }
 }
+function Install-HeuCopy {
+    # Section 101 (Win7 only): extract the user-supplied
+    # HEU_KMS_Activator.zip cached in DATA\cache\ to
+    # D:\HEU_KMS_Activator\ after D: MYDATA exists and before
+    # DATA is hidden. Never executed. Best-effort: log, never
+    # block DONE. No Expand-Archive on Win7; Shell.Application
+    # COM unzip (same as Install-MasSpareCopy).
+    $drive = Get-DataDrive
+    if ($null -eq $drive) { Write-Log "[HEU] No REINSTALL-DATA; skipped."; return }
+    $zip = ("{0}:\cache\HEU_KMS_Activator.zip" -f $drive)
+    if (-not (Test-Path $zip)) { Write-Log "[HEU] No cached zip; skipped."; return }
+    $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
+    if ($null -eq $dVol) { Write-Log "[HEU] No D: volume (MYDATA not created); skipped."; return }
+    if ($dVol.Label -eq "REINSTALL-DATA") { Write-Log "[HEU] WARNING: D: is REINSTALL-DATA; skipped."; return }
+    $dest = "D:\HEU_KMS_Activator"
+    $stage = "C:\.heu-staging"
+    try {
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        $shell = New-Object -ComObject Shell.Application
+        $zipNs = $shell.NameSpace($zip)
+        if ($null -eq $zipNs) { throw "zip could not be opened" }
+        $destNs = $shell.NameSpace($stage)
+        $destNs.CopyHere($zipNs.Items(), 0x14)
+        $exe = Get-ChildItem $stage -Filter "HEU_KMS_Activator*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -eq $exe) { throw "extracted zip has no HEU_KMS_Activator exe (Defender may have removed it)" }
+        if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        Get-ChildItem $stage -Force | ForEach-Object { Move-Item $_.FullName $dest -Force }
+        Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Log ("[HEU] Copy placed at {0} ({1} verified, not executed)." -f $dest, $exe.Name)
+    } catch {
+        Write-Log ("[HEU] WARNING: {0}" -f $_.Exception.Message)
+        try { if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+    }
+}
 function Invoke-DoneStage {
     Write-Log "[DONE] Win7 first-boot automation finished."
     & schtasks.exe /delete /tn $TaskName /f 2>&1 | Out-Null
@@ -342,6 +378,8 @@ function Invoke-DoneStage {
                 "assign letter=D"))
             Write-Log "[DONE] D: MYDATA creation attempted via diskpart."
         }
+        # Section 101: HEU copy to D: while DATA still has a letter.
+        try { Install-HeuCopy } catch { Write-Log ("[HEU] WARNING: {0}" -f $_.Exception.Message) }
         $drive2 = Get-DataDrive
         if ($null -ne $drive2) {
             [void](Invoke-Diskpart @("select volume {0}" -f $drive2), "remove letter={0}" -f $drive2)

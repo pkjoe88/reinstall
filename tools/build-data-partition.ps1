@@ -114,7 +114,9 @@ function Get-TreeBytes([string]$Path) {
 # Section 100: before stashing, drop other-variant caches that this
 # run will never use (section 96 principle: a different variant
 # clears first). Win7 keeps win7\, drivers, fod, line-notify and
-# the NIC zip; Win10/11 ISO caches and windows10/11 .msu go.
+# the NIC zip and cache\HEU_KMS_Activator.zip (section 101,
+# user-supplied, Win7 only; patterns below never match it);
+# Win10/11 ISO caches and windows10/11 .msu go.
 function Remove-OtherVariantCache([string]$DataRoot, [string]$Variant) {
     if ([string]::IsNullOrEmpty($Variant)) { return }
     $patterns = @()
