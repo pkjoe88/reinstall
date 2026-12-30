@@ -934,3 +934,41 @@ raw 連結實測全 200、大小吻合（trans.sh 346,349、reinstall.sh
 （prepare-win7-gui.exe，版號 2.0.2.6）並簽名（Valid），
 54,144 bytes，放進獨立 kit，prepare-reinstall-kit-win7.zip
 重建為 62,559 bytes、14 檔。全部未真機驗。
+
+§87 GUI 版面修復（2026-12-30，阿達截圖實測）：Win7 GUI 只顯示
+Ultimate 與 Home Premium，Enterprise／Professional (VL)／Embedded
+被吃掉。根因：五個版本 radio 固定寬 290px、欄距只有 150px，
+Ultimate（150-440）蓋 Enterprise（300-590）蓋 Professional (VL)
+（450-740，超出視窗），Home Premium 蓋 Embedded 只剩「+ 繁中 MUI」
+尾巴；架構列 x86（240-580）與 MBR 勾選（450-670）也重疊，OS
+註解寬 100px 換行把「40」擠到下一行。修法（tools/prepare-win7-gui.ps1，
+本次一併把 GUI 源碼納入 win7 分支，先前只在 kit 內）：每個版本
+radio 只給自己欄寬（140/140/186/140/336），五版全可見；MBR 勾選
+下移獨立一列（x86 強制不變），OS 列下移、註解加寬 200px；依主線
+§94 拿掉保留分區勾選／說明／整碟複製勾選，GUI 固定傳 N N 給
+prepare-win7.bat（%2/%3 位置不變、不觸發詢問，腳本端保留邏輯留給
+手動 .bat 入口）。DATA 碟尾 15GB、x86 強制 MBR、繁中 MUI 不動，
+未混入主線 §97/§98/§99。驗證：23 控制項矩形零重疊、右緣 636／
+下緣 582 在 660x640 視窗內；BOM＋CRLF；GUI 參數序
+os/preserve/whole/edition/arch/bootMode 與 prepare-win7.bat
+%1-%6 及五版 EDITION 名跨檔核對一致。未真機驗：下一輪開 GUI
+目視五版全顯示、無保留選項，再選版跑 prepare。
+
+§99 套用到 Win7 分支（2026-12-30，阿達確認；目標機現為 Win10，
+驅動備給 Win7 用、裝不上的跳過 log 不擋流程）：全驅動備份＋
+自動安裝＋DATA 20GB，連同上一條 GUI 版面修復一起推。
+backup-nic-driver.ps1 加 Export-AllDrivers（DISM /online
+/export-driver 到 DATA\drivers、先清舊備份、log 套件數/MiB、
+失敗只警告；NIC zip 保留給 trans.sh）。first-boot-win7.ps1
+DRIVER 階段本來就逐支 pnputil -i -a 裝 DATA\drivers（Win7
+pnputil 無 /add-driver、/subdirs），本次加每支 30 秒逾時 kill
+（未簽章/SHA256-only catalog 可能跳簽章對話框卡死無人值守）
+與成功/失敗/逾時計數 log；Win10 驅動多數裝不進 Win7 屬正常。
+DATA 15GB 改 20GB：build-data-partition（target start、
+-Size 20GB、stash 上限 19GB、stash 清單加 drivers 與 win7）、
+prepare-win7.bat 與 GUI 估算 15360 改 20480；既有 15GB DATA
+起點差 5120MiB 觸發既有 rebuild（快取 stash C:、刪 DATA、
+碟尾重建 20GB、還原）。prepare-win7.bat／prepare-win7-gui.bat／
+README-win7.md 一併納入分支源碼。未混主線 §97/§98（Win7 MBR
+模式遇 GPT 碟仍在 prepare 明確拒絕，不自動轉表）。kit 維持
+無 EXE、雙擊 prepare-win7-gui.bat 開 GUI。未真機驗。

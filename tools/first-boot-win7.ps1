@@ -4,6 +4,8 @@
 # Disk work goes through diskpart + WMI. Stages resume across
 # reboots via a scheduled task, same pattern as first-boot-setup.ps1.
 # Stages: TLS -> MUI -> DRIVER -> DONE. Pure ASCII, CRLF.
+# Section 99: DRIVER installs the full DATA\drivers backup with a
+# per-INF timeout; cross-version failures are logged, never block.
 $ErrorActionPreference = "Continue"
 $TaskName = "FirstBootWin7"
 $StateDir = "C:\first-boot-automation"
@@ -153,11 +155,40 @@ function Invoke-DriverStage {
     $infs = @()
     foreach ($r in $roots) { $infs += @(Get-ChildItem $r -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue) }
     Write-Log ("[DRIVER] {0} INF file(s) found in DATA backup." -f $infs.Count)
+    # Section 99: drivers were exported from the previous OS, which
+    # may be Win10; most Win10 packages cannot install on Win7 (INF
+    # OS version, SHA256-only catalogs) and an unsigned package can
+    # pop a driver-signing dialog that would hang an unattended run
+    # forever. Run each pnputil with a 30 s timeout and kill it on
+    # expiry; failures are counted and logged, never block DONE.
+    $okCount = 0; $failCount = 0; $timeoutCount = 0
     foreach ($inf in $infs) {
         # Win7 pnputil: -i -a only; no /add-driver or /subdirs.
-        & pnputil.exe -i -a $inf.FullName 2>&1 | Out-Null
-        Write-Log ("[DRIVER] pnputil {0} exit {1}." -f $inf.Name, $LASTEXITCODE)
+        $code = $null
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = "pnputil.exe"
+            $psi.Arguments = ('-i -a "{0}"' -f $inf.FullName)
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            if ($proc.WaitForExit(30000)) {
+                $code = $proc.ExitCode
+            } else {
+                $timeoutCount++
+                try { $proc.Kill() } catch { }
+                Write-Log ("[DRIVER] pnputil {0} TIMED OUT after 30 s (signing dialog?); killed, skipped." -f $inf.Name)
+                continue
+            }
+        } catch {
+            Write-Log ("[DRIVER] pnputil {0} failed to run: {1}" -f $inf.Name, $_.Exception.Message)
+            $failCount++
+            continue
+        }
+        if ($code -eq 0) { $okCount++ } else { $failCount++ }
+        Write-Log ("[DRIVER] pnputil {0} exit {1}." -f $inf.Name, $code)
     }
+    Write-Log ("[DRIVER] Done: {0} installed/added, {1} failed (cross-version is normal), {2} timed out." -f $okCount, $failCount, $timeoutCount)
     Set-State "DONE"
 }
 function Install-MasSpareCopy {
