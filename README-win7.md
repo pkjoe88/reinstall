@@ -18,3 +18,6 @@ ISO 抽 zh-TW lp.cab 到 DATA，first-boot 用 DISM 裝上。
 - Win7 已 EOL，不跑 Windows Update；first-boot 只裝
   KB3140245（TLS 1.2）與必要的語言包/驅動。
 - Defender 即時保護先關（prepare 預檢會擋）。
+- Win7 沒有 USB 3.0 (xHCI) 驅動：鍵盤滑鼠插 USB 2.0 孔
+  （黑色）或 PS/2，插 USB 3.0（藍色）安裝中會沒反應。
+  流程設計為全程無人值守，不需要輸入；卡住拍照回報。

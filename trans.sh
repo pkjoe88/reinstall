@@ -9002,6 +9002,21 @@ EOF
         sed -i "/EnableFirewall/d" /tmp/autounattend.xml
     fi
 
+    # section 106: Win7 (nt 6.1) answer-file fixes. First real-machine
+    # round (x86 Home Premium, 2026-12-30) stopped at an Install Windows
+    # dialog: a component or setting in Panther\\Unattend.xml does not
+    # exist, keyboard/mouse dead so it could not be dismissed.
+    # HideOEMRegistrationScreen was added in Windows 8; on Vista/7 it
+    # must be removed (cloudbase windows-imaging-tools template says
+    # comment it out on Vista/7/2008/2008R2). Add NetworkLocation
+    # (valid on Win7) so the OOBE network-location page never waits
+    # for input. ProtectYourPC=3, HideWirelessSetupInOOBE, powercpl,
+    # ErrorReportingCore and SQMApi are all valid on Win7, kept.
+    if [ "$nt_ver" = 6.1 ]; then
+        sed -i "/HideOEMRegistrationScreen/d" /tmp/autounattend.xml
+        sed -i "s|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\\n                <NetworkLocation>Work</NetworkLocation>|" /tmp/autounattend.xml
+    fi
+
     # 2012 r2，删除 key 字段，报错 Windows cannot read the <ProductKey> setting from the unattend answer file，即使创建 ei.cfg
     # ltsc 2021，有 ei.cfg，填空白 key 正常
     # ltsc 2021 n，有 ei.cfg，填空白 key 报错 Windows Cannot find Microsoft software license terms

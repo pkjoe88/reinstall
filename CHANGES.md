@@ -988,3 +988,11 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - prepare Step 4b 改跑 cache-heu.ps1（原 download-mas.ps1 的 HEU 部分獨立出來）：不再下載 MAS；DATA\cache\ 既有 MAS zip 主動刪除。build-data §100 清其他版本快取 pattern 加 cache\Microsoft-Activation-Script-chts.zip，stash 不保留它；DATA 識別 marker 改 cache\HEU_KMS_Activator.zip。
 - first-boot-win7 移除 Install-MasSpareCopy 與 DONE 階段呼叫，不再解壓 MAS 到 C:\Microsoft-Activation-Script-chts。HEU 保留（§101）。
 - 未真機驗。
+
+## §106 Win7 首輪失敗修復：回應檔不存在的設定（2026-12-30）
+
+- 真機首輪（x86 Home Premium）：安裝中黑畫面、硬碟不動、ping 不到；重開後「安裝 Windows」錯誤對話框：無法處理自動安裝回應檔案 C:\Windows\Panther\...，某個元件或設定不存在；鍵鼠全動不了無法按確定。
+- 根因：windows.xml 的 OOBE HideOEMRegistrationScreen 是 Windows 8 才有的設定，Win7 不存在（cloudbase windows-imaging-tools 範本明註 Vista/7/2008/2008R2 要註解掉）。逐項核對其餘設定：ProtectYourPC=3、HideWirelessSetupInOOBE、powercpl PreferredPlan、ErrorReportingCore DisableWER、SQMApi CEIPEnabled、TerminalServices-LocalSessionManager、Networking-MPSSVC-Svc、PnpCustomizationsNonWinPE、Deployment RunSynchronous、Shell-Setup AutoLogon（specialize 合法 pass）、UserAccounts、International-Core 皆 Win7 有效，保留。
+- 修法（trans.sh 產生 autounattend 時，nt_ver=6.1）：刪 HideOEMRegistrationScreen 行；加 NetworkLocation=Work（Win7 有效）避免 OOBE 網路位置頁等輸入。Embedded 同為 6.1 同路徑。
+- USB 鍵鼠：不塞第三方 xHCI 驅動（來源不可靠）；README 提醒插 USB 2.0/PS2，流程全程無人值守不需輸入。
+- 自測：bash -n trans.sh 過；模擬 sed 後 XML well-formed、OOBE 段正確。未真機驗，阿達明天重裝驗證。
