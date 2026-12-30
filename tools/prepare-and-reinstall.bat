@@ -159,18 +159,18 @@ if %OS_SIZE% LSS 40 goto :bad_os_size
 call :log "OS size: %OS_SIZE% GB"
 if not defined DISK_MIB goto :os_size_ok
 REM Section 81: estimate follows the Section 77/79 layout. DATA is
-REM fixed 15 GB at the disk tail; the middle remainder is MYDATA.
+REM fixed 20 GB at the disk tail; the middle remainder is MYDATA.
 REM The old formula reported MYDATA+DATA combined as the DATA size
 REM (2026-12-22 log said 67 GB) and let an oversized OS through to
 REM fail in build-data-partition instead of here.
-set /a MYDATA_MIB=DISK_MIB - 1041 - OS_SIZE*1024 - 5300 - 15360
+set /a MYDATA_MIB=DISK_MIB - 1041 - OS_SIZE*1024 - 5300 - 20480
 if %MYDATA_MIB% LSS 0 goto :bad_os_size_data
 set /a MYDATA_GB=MYDATA_MIB / 1024
-call :log "Estimated layout: C OS %OS_SIZE% GB, D MYDATA about %MYDATA_GB% GB, REINSTALL-DATA fixed 15 GB at disk tail."
+call :log "Estimated layout: C OS %OS_SIZE% GB, D MYDATA about %MYDATA_GB% GB, REINSTALL-DATA fixed 20 GB at disk tail."
 goto :os_size_ok
 :bad_os_size_data
-set /a MAX_OS_GB=(DISK_MIB - 1041 - 5300 - 15360) / 1024
-call :log "OS size %OS_SIZE% GB leaves no room for the installer plus the fixed 15 GB REINSTALL-DATA on this disk. Maximum OS size here is %MAX_OS_GB% GB. Enter a smaller size."
+set /a MAX_OS_GB=(DISK_MIB - 1041 - 5300 - 20480) / 1024
+call :log "OS size %OS_SIZE% GB leaves no room for the installer plus the fixed 20 GB REINSTALL-DATA on this disk. Maximum OS size here is %MAX_OS_GB% GB. Enter a smaller size."
 goto :ask_os_size
 :bad_os_size
 call :log "Invalid OS size. Enter a number, minimum 40."

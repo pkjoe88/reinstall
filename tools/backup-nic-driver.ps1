@@ -26,6 +26,13 @@
 #      trans.sh downloads that release if the Intel website download
 #      fails during reinstall and there is no DATA backup yet.
 #
+# Section 99: also export ALL third-party drivers to DATA\drivers\
+# (DISM /online /export-driver) so first-boot can reinstall them
+# after the reinstall (pnputil /add-driver /subdirs /install).
+# Best-effort: a failure here is logged and never fails the NIC
+# backup. The NIC zip above stays: trans.sh needs it during the
+# install stage for network in the installer environment.
+#
 # Exit codes: 0 = backed up (or already backed up, nothing to do);
 # 1 = failed (the message says what to do next).
 # All output is in English. This script is pure ASCII with CRLF endings.
@@ -43,6 +50,34 @@ function Fail([string]$Message) {
     throw $Message
 }
 
+
+function Export-AllDrivers {
+    # Section 99: full third-party driver backup into DATA\drivers.
+    try {
+        $vol = Get-Volume -FileSystemLabel "REINSTALL-DATA" -ErrorAction SilentlyContinue |
+            Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
+        if ($null -eq $vol) {
+            Write-Host "      [drivers] No REINSTALL-DATA partition; full driver export skipped."
+            return
+        }
+        $dest = ("{0}:\drivers" -f $vol.DriveLetter)
+        if (Test-Path $dest) {
+            Write-Host ("      [drivers] Clearing previous driver backup at {0}..." -f $dest)
+            Remove-Item $dest -Recurse -Force -ErrorAction Stop
+        }
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        Write-Host ("      [drivers] Exporting all third-party drivers to {0} (DISM)..." -f $dest)
+        $o = & dism.exe /online /export-driver /destination:$dest 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $infs = @(Get-ChildItem $dest -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue)
+        $bytes = (Get-ChildItem $dest -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        Write-Host ("      [drivers] DISM exit {0}; {1} driver packages, {2} MiB in {3}." -f $code, $infs.Count, [math]::Round($bytes / 1MB), $dest)
+        if ($code -ne 0) { Write-Host ("      [drivers] WARNING: DISM export reported errors; continuing. {0}" -f ($o.Trim() -replace "\s+", " ")) }
+    } catch {
+        Write-Host ("      [drivers] WARNING: full driver export failed (continuing): {0}" -f $_.Exception.Message)
+    }
+}
+
 try {
     Write-Host "[1/8] Checking administrator rights..."
     $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -50,6 +85,7 @@ try {
         Fail "Please run this script as administrator (right-click PowerShell -> Run as administrator). pnputil export needs admin rights."
     }
     Write-Host "      Running as administrator."
+    Export-AllDrivers
 
     Write-Host "[2/8] Finding network adapters in use..."
     $adapters = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq "Up" })

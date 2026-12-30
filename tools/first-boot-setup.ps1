@@ -24,8 +24,10 @@
 #           34: download-updates.ps1 fetches the newest one from the
 #           Microsoft Update Catalog, so no KB number is hard-coded
 #           here), in ascending KB-number order, then reboot.
-#   DRIVER  Run backup-nic-driver.ps1: export the NIC driver in use
-#           and save it to the REINSTALL-DATA partition.
+#   DRIVER  Section 99: install the full third-party driver backup
+#           from DATA\drivers\ (exported by prepare with DISM) via
+#           pnputil /add-driver /subdirs /install, then run
+#           backup-nic-driver.ps1 to refresh the NIC zip on DATA.
 #   DONE    Remove the scheduled task; copy the log to DATA if present.
 #           Section 39: extract the cached
 #           Microsoft-Activation-Script-chts zip from DATA\cache\
@@ -91,7 +93,10 @@ $MsuPattern = "windows*.0-kb*-x64_*.msu"
 # updates require KB5062554 installed first on the standalone
 # package path, so UPD1 installs checkpoints, reboots, UPD2 the rest.
 $CheckpointKbs = @(5043080, 5062554)
-$Stages = @("LANG", "FOD", "UPD1", "UPD1V", "UPD1V2", "UPD2", "UPD3", "DRIVER", "EDITION", "DONE")
+# Section 99: DRIVER runs right after FOD, before UPD, so the
+# NIC driver from the full backup is in before anything needs
+# the network (LINE notify, online FOD fallback already passed).
+$Stages = @("LANG", "FOD", "DRIVER", "UPD1", "UPD1V", "UPD1V2", "UPD2", "UPD3", "EDITION", "DONE")
 $MaxAttempts = 3
 $MaxRebootsPerStage = 2
 $RebootExitCodes = @(3010, 1641)
@@ -542,6 +547,9 @@ function Invoke-CheckpointVerifyStage {
     }
     if ([int]$cv.UBR -ge 6093) {
         Write-Log ("[UPD1V] Checkpoint verified: build 19044.{0} >= 19044.6093." -f $cv.UBR)
+        # Section 99: a retry that landed must clear any stale
+        # failure marker, or DONE reports a failure that recovered.
+        try { Remove-Item (Join-Path $StateDir "upd-failed.marker") -Force -ErrorAction SilentlyContinue } catch { }
         return "NEXT"
     }
     if ($Final) {
@@ -571,10 +579,16 @@ function Get-ActivationStatusText {
 function Get-EditionText {
     # Section 73: DONE LINE reports the edition too, so a failed
     # IoT conversion is visible without opening the log.
+    # Section 99: read EditionID from the registry. The old DISM
+    # parse matched the English "Current Edition :" label only;
+    # on zh-TW DISM prints a localized label, the regex missed,
+    # edition came back "unknown" and DONE warned about a failed
+    # conversion that had actually succeeded (2026-12-30 MBR
+    # round: Converted to IoTEnterpriseS, DONE still warned).
     try {
-        $cur = (& dism.exe /online /get-currentedition 2>&1 | Out-String)
-        if ($cur -match "Current Edition\s*:\s*(\S+)") { return ("Edition: {0}" -f $Matches[1]) }
-        return "Edition: unknown"
+        $cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction Stop
+        if ($cv.EditionID) { return ("Edition: {0}" -f $cv.EditionID) }
+        return "Edition: unknown (no EditionID in registry)"
     } catch {
         return ("Edition: unknown ({0})" -f $_.Exception.Message)
     }
@@ -614,6 +628,32 @@ function Invoke-EditionStage {
 }
 
 function Invoke-DriverStage {
+    # Section 99: install the full driver backup prepare exported
+    # to DATA\drivers\ (DISM /export-driver). Cross-version
+    # packages (Win11 backup into Win10) may fail; that is logged,
+    # never blocks DONE. pnputil exit 3010 = installed, reboot
+    # needed to finish; the UPD reboots that follow cover it.
+    try {
+        $drive0 = Get-DataDrive
+        if ($null -eq $drive0) {
+            Write-Log "[DRIVER] No REINSTALL-DATA partition; full driver install skipped."
+        } else {
+            $drvDir = ("{0}:\drivers" -f $drive0)
+            $infs = @(Get-ChildItem $drvDir -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue)
+            if ($infs.Count -eq 0) {
+                Write-Log ("[DRIVER] No driver packages in {0}; full driver install skipped." -f $drvDir)
+            } else {
+                Write-Log ("[DRIVER] Installing {0} driver packages from {1} (pnputil)..." -f $infs.Count, $drvDir)
+                $o = & pnputil.exe /add-driver ("{0}\*.inf" -f $drvDir) /subdirs /install 2>&1 | Out-String
+                $code = $LASTEXITCODE
+                $added = ([regex]::Matches($o, "Driver package added successfully")).Count
+                $failed = ([regex]::Matches($o, "Failed to add driver package")).Count
+                Write-Log ("[DRIVER] pnputil exit {0}; added {1}, failed {2} (cross-version failures are expected and harmless)." -f $code, $added, $failed)
+            }
+        }
+    } catch {
+        Write-Log ("[DRIVER] WARNING: full driver install failed (continuing): {0}" -f $_.Exception.Message)
+    }
     Write-Log "[DRIVER] Exporting the NIC driver in use to REINSTALL-DATA..."
     if (-not (Test-Path $BackupScriptPath)) {
         Write-Log ("[DRIVER] SKIP: {0} not found on this machine." -f $BackupScriptPath)

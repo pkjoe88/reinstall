@@ -245,18 +245,18 @@ function Update-Estimate {
         $btnStart.Enabled = $true
         return
     }
-    # Section 81: Section 77/79 layout - DATA is fixed 15 GB at the
+    # Section 81: Section 77/79 layout - DATA is fixed 20 GB at the
     # disk tail, the middle remainder becomes D: MYDATA. The old
     # formula reported MYDATA+DATA combined as the DATA size.
-    $mydataMib = $script:diskMib - 1041 - ($os * 1024) - 5300 - 15360
+    $mydataMib = $script:diskMib - 1041 - ($os * 1024) - 5300 - 20480
     if ($mydataMib -lt 0) {
-        $maxOsGb = [int](($script:diskMib - 1041 - 5300 - 15360) / 1024)
-        $lblEstimate.Text = "OS 太大：放不下 installer 加碟尾固定 15GB DATA，這顆碟 OS 上限約 $maxOsGb GB"
+        $maxOsGb = [int](($script:diskMib - 1041 - 5300 - 20480) / 1024)
+        $lblEstimate.Text = "OS 太大：放不下 installer 加碟尾固定 20GB DATA，這顆碟 OS 上限約 $maxOsGb GB"
         $lblEstimate.ForeColor = [System.Drawing.Color]::Red
         $btnStart.Enabled = $false
     } else {
         $mydataGb = [int]($mydataMib / 1024)
-        $lblEstimate.Text = "預估版面：D MYDATA 約 $mydataGb GB，DATA 固定 15GB 在碟尾，裝完隱藏"
+        $lblEstimate.Text = "預估版面：D MYDATA 約 $mydataGb GB，DATA 固定 20GB 在碟尾，裝完隱藏"
         $lblEstimate.ForeColor = [System.Drawing.Color]::Black
         $btnStart.Enabled = $true
     }
@@ -273,8 +273,8 @@ $btnStart.Add_Click({
     # Section 94: preserve option removed from the GUI (never used);
     # always pass N N so the .bat does not prompt. Script-side preserve
     # logic stays for the manual .bat entry point.
-    if (($script:diskMib -gt 0) -and (($script:diskMib - 1041 - ($os * 1024) - 5300 - 15360) -lt 0)) {
-        [System.Windows.Forms.MessageBox]::Show("OS 太大：放不下 installer 加碟尾固定 15GB DATA，請改小一點。", "OS 太大",
+    if (($script:diskMib -gt 0) -and (($script:diskMib - 1041 - ($os * 1024) - 5300 - 20480) -lt 0)) {
+        [System.Windows.Forms.MessageBox]::Show("OS 太大：放不下 installer 加碟尾固定 20GB DATA，請改小一點。", "OS 太大",
             [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         return
     }

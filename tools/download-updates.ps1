@@ -47,7 +47,7 @@
 #     script aborts with exit code 1.
 #   - Section 96: before any download, caches belonging to the
 #     OTHER Windows variants are deleted (ISO cache in DATA\cache
-#     and .msu files in DATA\updates), because DATA is 15 GB and
+#     and .msu files in DATA\updates), because DATA is 20 GB and
 #     holds one variant set; section 79 removed the other
 #     version's .msu only after the new set downloaded, which is
 #     too late when the disk fills mid-download (2026-12-29:
@@ -554,7 +554,7 @@ function Remove-StaleTargetMsus {
     # set are kept, and this version's checkpoint file is kept
     # (it may still be needed even when the dialog did not list
     # it). Section 79: the OTHER version's .msu files are removed
-    # too -- DATA is 15 GB and holds one version set; leaving the
+    # too -- DATA is 20 GB and holds one version set; leaving the
     # Win10 set in place while downloading the 4.4 GiB Win11 .msu
     # (or vice versa) overflows DATA and first-boot would try to
     # install the wrong version's packages.
