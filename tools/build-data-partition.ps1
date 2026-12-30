@@ -121,23 +121,33 @@ try {
     $disk = Get-Disk -Number $sysPart.DiskNumber -ErrorAction Stop
     $diskTotalMiB = Get-MiB $disk.Size
     $isGpt = ($disk.PartitionStyle -eq "GPT")
-    # Section 80: boot mode must match the disk partition style.
-    # MBR mode on a GPT disk (or UEFI mode on an MBR disk) would
-    # only fail later in trans.sh after the disk is wiped, so
-    # refuse here with the numbers. MBR also caps at 2 TiB: DATA
-    # sits at the disk tail, beyond 2 TiB it is unreachable.
+    # Section 80/98: MBR mode on a GPT disk is allowed (ported
+    # from main section 98). Prepare still runs on the current
+    # Windows, so DATA is built on the GPT disk as-is (tail
+    # 20 GB) and downloads land there; trans.sh converts the
+    # table to msdos at install time, recreating the DATA entry
+    # at its exact sectors without formatting it, so the cache
+    # survives. The disk only becomes Legacy-bootable after
+    # that conversion: firmware must boot Legacy/CSM for the
+    # installed Win7 (x86 is forced MBR, same path). MBR still
+    # caps at 2 TiB: DATA sits at the disk tail, beyond 2 TiB
+    # it is unreachable. UEFI mode on an MBR disk still refuses
+    # (no conversion path that way).
     if ($BootMode -eq "MBR") {
         if ($isGpt) {
-            Fail "MBR mode selected but the system disk is GPT. Legacy BIOS cannot boot this disk as-is; convert the disk to MBR first (data will be lost), or use UEFI mode."
+            Write-Host "      MBR mode on a GPT disk: DATA is built on GPT now; trans.sh converts to MBR at install time and keeps DATA (section 98)."
         }
         if ($diskTotalMiB -gt (2 * 1024 * 1024)) {
             Fail ("MBR mode: disk is {0} MiB, over the 2 TiB MBR limit. DATA at the disk tail would be unreachable; use a disk of 2 TiB or smaller, or UEFI mode." -f $diskTotalMiB)
         }
     } elseif (-not $isGpt) {
-        Fail "UEFI mode selected but the system disk is MBR. Select MBR mode (Win10 only) for a Legacy BIOS machine, or convert the disk to GPT first."
+        Fail "UEFI mode selected but the system disk is MBR. Select MBR mode for a Legacy BIOS machine, or convert the disk to GPT first."
     }
+    # Section 98: layout base follows the target boot mode, not
+    # the current table: MBR layout starts OS at 1 MiB even when
+    # prepare runs on a GPT disk that trans.sh converts later.
     $baseMiB = 1041
-    if (-not $isGpt) { $baseMiB = 1 }
+    if ($BootMode -eq "MBR") { $baseMiB = 1 }
     $osMiB = $OsSizeGb * 1024
     $dataStartMiB = $baseMiB + $osMiB + $InstallerMiB
     # Section 77/79: DATA fixed 20 GB at disk end (section 99); middle space

@@ -972,3 +972,16 @@ prepare-win7.bat 與 GUI 估算 15360 改 20480；既有 15GB DATA
 README-win7.md 一併納入分支源碼。未混主線 §97/§98（Win7 MBR
 模式遇 GPT 碟仍在 prepare 明確拒絕，不自動轉表）。kit 維持
 無 EXE、雙擊 prepare-win7-gui.bat 開 GUI。未真機驗。
+
+§98 套用到 Win7 分支（2026-12-30，阿達要求跟主線一樣自動轉表）：
+Win7 MBR 模式遇 GPT 碟不再在 prepare 擋下。build-data-partition
+MBR+GPT 放行並印說明，DATA 照建 GPT 碟尾 20GB、快取照下載；
+布局 base 依目標 BootMode（MBR=1MiB）而非現行表。>2TiB 拒絕
+不變，UEFI+MBR 維持拒絕。trans.sh bios＋DATA 保留路徑加 GPT
+偵測：讀 DATA 精確 start/end sector，mklabel msdos 建 OS、
+installer 後以 -a none 精確 sector 重建 DATA 分區表項、不
+格式化，驗 blkid label 仍 REINSTALL-DATA 才繼續，讀不到
+sector 或 label 遺失就中止。MBR 主分區數安裝中 OS+installer
++DATA=3、裝完 installer 換 MYDATA 仍 3，不超過 4。x86 強制
+MBR 遇 GPT 碟走同一條。裝完韌體要切 Legacy/CSM 才開得了。
+未真機驗。

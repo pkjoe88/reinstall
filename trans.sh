@@ -3323,18 +3323,51 @@ create_part() {
             inst_end_mib=$((inst_start_mib + part_size_mib))
             if $data_present; then
                 # 保留路徑：installer 必須放得進 DATA 之前，否則中止。
-                # 注意：這裡絕不能跑 mklabel（會重建分割表、清掉 DATA）。
                 [ "$data_start_mib" -ge "$inst_end_mib" ] ||
                     error_and_exit "REINSTALL-DATA starts at ${data_start_mib}MiB, no room for OS ${os_size_gb}GB + installer ${part_size_mib}MiB (need ${inst_end_mib}MiB). Choose a smaller OS size, or delete the DATA partition and let the installer create it."
-                for n in $(parted /dev/$xda unit MiB print 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1}'); do
-                    if [ "$n" != "$data_num" ]; then
-                        parted /dev/$xda -s -- rm "$n"
-                    fi
-                done
-                update_part
-                parted /dev/$xda -s -- \
-                    mkpart primary ntfs 1MiB ${os_end_mib}MiB \
-                    mkpart primary ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB
+                # Section 98 (ported from main): bios mode but the
+                # disk is still GPT (prepare built DATA on the
+                # running UEFI Windows; Win7 x86 forced MBR takes
+                # this path too). Convert the table to msdos,
+                # recreating the DATA entry at its exact start/end
+                # sectors so the NTFS filesystem and cache inside
+                # are untouched. Never mkfs DATA here; verify the
+                # label afterwards. Primary count: OS + installer
+                # + DATA = 3 during install, still 3 after MYDATA
+                # replaces installer, within the MBR limit of 4.
+                table_type=$(parted /dev/$xda print 2>/dev/null | awk -F': ' '/Partition Table:/ {print $2}')
+                if [ "$table_type" = gpt ]; then
+                    data_sectors=$(parted /dev/$xda unit s print 2>/dev/null | awk -v n="$data_num" '$1==n {gsub(/s/, "", $2); gsub(/s/, "", $3); print $2, $3}')
+                    data_start_s=${data_sectors% *}
+                    data_end_s=${data_sectors#* }
+                    is_digit "$data_start_s" && is_digit "$data_end_s" ||
+                        error_and_exit "Cannot read REINSTALL-DATA exact sectors, refusing to convert GPT to MBR."
+                    info "Converting GPT disk to MBR, keeping REINSTALL-DATA at sectors ${data_start_s}-${data_end_s} (section 98)"
+                    parted /dev/$xda -s -- \
+                        mklabel msdos \
+                        mkpart primary ntfs 1MiB ${os_end_mib}MiB \
+                        mkpart primary ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB
+                    parted -a none /dev/$xda -s -- \
+                        mkpart primary ntfs ${data_start_s}s ${data_end_s}s
+                    update_part
+                    data_num=$(part_num_at_start "$data_start_mib")
+                    [ -n "$data_num" ] || error_and_exit "REINSTALL-DATA entry lost during GPT to MBR conversion."
+                    data_dev="/dev/$(xda "$data_num")"
+                    blkid "$data_dev" 2>/dev/null | grep -q 'LABEL="REINSTALL-DATA"' ||
+                        error_and_exit "REINSTALL-DATA label not found after GPT to MBR conversion, refusing to continue."
+                    info "GPT to MBR conversion done, REINSTALL-DATA kept as $data_dev"
+                else
+                    # msdos 保留路徑：絕不能跑 mklabel（會重建分割表、清掉 DATA）。
+                    for n in $(parted /dev/$xda unit MiB print 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1}'); do
+                        if [ "$n" != "$data_num" ]; then
+                            parted /dev/$xda -s -- rm "$n"
+                        fi
+                    done
+                    update_part
+                    parted /dev/$xda -s -- \
+                        mkpart primary ntfs 1MiB ${os_end_mib}MiB \
+                        mkpart primary ntfs ${inst_start_mib}MiB ${inst_end_mib}MiB
+                fi
             else
                 # 新建路徑：整顆已清掉，版式加一顆 DATA（餘下全部）。
                 need_mib=$((inst_end_mib + data_min_mib))
