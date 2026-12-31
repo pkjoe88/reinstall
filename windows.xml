@@ -141,6 +141,16 @@
             <CEIPEnabled>0</CEIPEnabled>
         </component>
         <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="%arch%" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+            <!-- Section 107: ComputerName * = random computer name.
+                 Without it the Win7 OOBE computer-name page can wait
+                 for input nobody can give (USB3 keyboard/mouse dead
+                 on Win7). specialize is the valid pass; * is legal
+                 on Win7/10/11. Neither branch had a ComputerName
+                 before, so this cannot duplicate an element; it
+                 lives in the win7 branch file only, main is
+                 untouched. trans.sh deleting AutoLogon (username
+                 Administrator) leaves this element in place. -->
+            <ComputerName>*</ComputerName>
             <!-- 每次開機都自動以 root 登入（fork 專屬）。
                  Username=root，密碼由 trans.sh 以
                  stage-1 密碼的 base64 替換（跟 UserAccounts 的密碼同一個機制，

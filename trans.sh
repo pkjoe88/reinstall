@@ -9014,7 +9014,13 @@ EOF
     # ErrorReportingCore and SQMApi are all valid on Win7, kept.
     if [ "$nt_ver" = 6.1 ]; then
         sed -i "/HideOEMRegistrationScreen/d" /tmp/autounattend.xml
-        sed -i "s|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\\n                <NetworkLocation>Work</NetworkLocation>|" /tmp/autounattend.xml
+        # Section 107: guard the insert. A same-boot rerun reuses
+        # /tmp/autounattend.xml (download is skipped when it is
+        # already there and well-formed), so an unguarded sed
+        # would add a second NetworkLocation element each rerun.
+        if ! grep -q "<NetworkLocation>" /tmp/autounattend.xml; then
+            sed -i "s|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\\n                <NetworkLocation>Work</NetworkLocation>|" /tmp/autounattend.xml
+        fi
     fi
 
     # 2012 r2，删除 key 字段，报错 Windows cannot read the <ProductKey> setting from the unattend answer file，即使创建 ei.cfg

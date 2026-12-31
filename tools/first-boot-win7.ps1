@@ -9,6 +9,10 @@
 # reboot-resume step; failures log and never block DONE.
 # Section 99: DRIVER installs the full DATA\drivers backup with a
 # per-INF timeout; cross-version failures are logged, never block.
+# Section 107: PS2 has no Get-Content -Raw (that is PS3+); every
+# whole-file read below uses [System.IO.File]::ReadAllText, or
+# Get-State throws, the stage never advances, and the resume task
+# reboot-loops in TLS forever (LINE reads die the same way).
 $ErrorActionPreference = "Continue"
 $TaskName = "FirstBootWin7"
 $StateDir = "C:\first-boot-automation"
@@ -25,7 +29,12 @@ function Write-Log {
 }
 function Get-State {
     if (-not (Test-Path $StateFile)) { return "TLS" }
-    $raw = (Get-Content $StateFile -Raw).Trim()
+    try {
+        $raw = ([System.IO.File]::ReadAllText($StateFile)).Trim()
+    } catch {
+        Write-Log ("State file unreadable ({0}); starting at TLS." -f $_.Exception.Message)
+        return "TLS"
+    }
     if ($Stages -contains $raw) { return $raw }
     return "TLS"
 }
@@ -53,7 +62,12 @@ function Send-LineNotify {
     if ($null -eq $drive) { Write-Log "[LINE] No DATA drive; skipped."; return $false }
     $cfgPath = ("{0}:\line-notify.json" -f $drive)
     if (-not (Test-Path $cfgPath)) { Write-Log "[LINE] No line-notify.json; skipped."; return $false }
-    $raw = Get-Content $cfgPath -Raw
+    try {
+        $raw = [System.IO.File]::ReadAllText($cfgPath)
+    } catch {
+        Write-Log ("[LINE] line-notify.json unreadable: {0}" -f $_.Exception.Message)
+        return $false
+    }
     $token = $null; $userId = $null
     if ($raw -match '"token"\s*:\s*"([^"]+)"') { $token = $Matches[1] }
     if ($raw -match '"userId"\s*:\s*"([^"]+)"') { $userId = $Matches[1] }
@@ -314,9 +328,29 @@ function Install-HeuCopy {
         $zipNs = $shell.NameSpace($zip)
         if ($null -eq $zipNs) { throw "zip could not be opened" }
         $destNs = $shell.NameSpace($stage)
+        # Section 107: CopyHere is asynchronous; checking for the
+        # exe immediately races the extraction. Poll until the exe
+        # exists and the staged file sizes stop changing (max
+        # about 120 s), then verify.
         $destNs.CopyHere($zipNs.Items(), 0x14)
-        $exe = Get-ChildItem $stage -Filter "HEU_KMS_Activator*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($null -eq $exe) { throw "extracted zip has no HEU_KMS_Activator exe (Defender may have removed it)" }
+        $exe = $null
+        $lastSize = -1
+        $stableChecks = 0
+        for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            $exe = Get-ChildItem $stage -Filter "HEU_KMS_Activator*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $files = @(Get-ChildItem $stage -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })
+            $size = 0
+            foreach ($f in $files) { $size += $f.Length }
+            if (($null -ne $exe) -and ($size -eq $lastSize) -and ($size -gt 0)) {
+                $stableChecks++
+                if ($stableChecks -ge 2) { break }
+            } else {
+                $stableChecks = 0
+            }
+            $lastSize = $size
+        }
+        if ($null -eq $exe) { throw "extracted zip has no HEU_KMS_Activator exe after waiting for CopyHere (Defender may have removed it)" }
         if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $dest | Out-Null
         Get-ChildItem $stage -Force | ForEach-Object { Move-Item $_.FullName $dest -Force }
@@ -343,7 +377,9 @@ function Invoke-DoneStage {
     } catch { }
     $updResult = "update: unknown"
     $updFile = Join-Path $StateDir "update-result.txt"
-    if (Test-Path $updFile) { $updResult = ("update: {0}" -f (Get-Content $updFile -Raw).Trim()) }
+    if (Test-Path $updFile) {
+        try { $updResult = ("update: {0}" -f ([System.IO.File]::ReadAllText($updFile)).Trim()) } catch { }
+    }
     [void](Send-LineNotify -Text ("Reinstall done: {0} Win7 first-boot DONE ({1}). Edition: {2}. {3}. {4}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $edition, $act, $updResult))
     # Section 86 rule: token file must not stay on DATA.
     $drive = Get-DataDrive
