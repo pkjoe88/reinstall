@@ -36,6 +36,8 @@ param(
     [string]$KitPath,
     [switch]$WholeDrive
 )
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 
 $ErrorActionPreference = "Stop"
 
@@ -56,7 +58,7 @@ function Get-MiB([long]$Bytes) {
 }
 
 function Get-FileStats([string]$Path, [string[]]$ExcludeTopDirs) {
-    $files = @(Get-ChildItem -Path $Path -Recurse -File -Force -ErrorAction Stop)
+    $files = @(Get-ChildItem -Path $Path -Recurse -Force | Where-Object { -not $_.PSIsContainer } -ErrorAction Stop)
     $count = 0
     $bytes = 0
     foreach ($f in $files) {

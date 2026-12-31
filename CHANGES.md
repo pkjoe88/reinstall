@@ -1007,3 +1007,28 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - 次要修：HEU 解壓 CopyHere 是非同步，原碼立刻驗 exe 會競態誤報；改輪詢等 exe 出現且 staging 檔案大小連續兩次（各 2 秒）不變才驗證搬移，上限約 120 秒，逾時仍無 exe 才 throw（log 不擋 DONE 不變）。README-win7.md 更新：§100 更新鏈（原寫「不跑 Windows Update、只裝 KB3140245」已過時）、Home Premium 無 RDP 與「Administrator RDP、DONE 後 RDP user」矛盾改分版別寫明、補 HEU 放 D 槽（§101/§105）。
 - push 目標：本節整包推 win7 分支；create-user-account.ps1 是共用檔，另備 win7-s107-main-push 同步推 main（同檔＋main 版 CHANGES 短條目，§105/§106 為 win7 only 不進 main），主線行為不變，推不推 main 由阿達點頭決定——不推的話兩分支此檔就此分岔，之後改此檔要記得兩邊。
 - 自測：bash -n trans.sh 過；模擬 nt 6.1 sed 連跑兩次 NetworkLocation 只出現一次、HideOEMRegistrationScreen 已刪、XML well-formed、ComputerName 只出現一次且在 specialize；ps1 括號/brace 平衡、純 ASCII 無 BOM、CRLF；grep 確認 first-boot-win7 無 -Raw/IsNullOrWhiteSpace 等 PS3+ 殘留，create-user-account 的 LocalAccounts cmdlet 只剩模組存在路徑（wrapper 內）、-Raw/IsNullOrWhiteSpace/$PSCommandPath 無殘留。VM 無 pwsh，未做 PowerShell parse。未真機驗：PS2 實跑（ReadAllText、net.exe 建帳號/加群組/啟用 Administrator/刪 root、net localgroup 輸出解析）、ComputerName * 是否跳過 Win7 OOBE 電腦名稱頁、HEU 輪詢、§100 更新鏈與 §106 回應檔修復本身，明天重跑一起驗。
+
+### 108. Win7 prepare host PS2.0 compatibility (2026-12-31)
+
+- Evidence: on the user's rebuilt Win7 Home Premium x86, the GUI
+  opened but disk info was unreadable and Start said
+  prepare-win7.bat was missing next to it. Root cause: the whole
+  prepare set assumed Win10/11 PowerShell 5.1 (automatic script
+  path variables are PS3+, Storage cmdlets are Win8+).
+- New tools/ps2-compat.ps1, dot-sourced by every prepare script,
+  defines shims only when the real cmdlet is missing: Storage
+  reads via WMI, writes via diskpart/format/label;
+  Invoke-WebRequest/RestMethod via HttpWebRequest (TLS 1.2);
+  Compress-Archive via Shell.Application; Get-NetAdapter /
+  Get-PnpDevice / Get-CimInstance via WMI.
+- GUI path via $MyInvocation.MyCommand.Path; setup-line-notify
+  drops IsNullOrWhiteSpace/ConvertTo-Json/simplified Where-Object;
+  get-iso-link drops Set-Content -NoNewline; Get-ChildItem
+  -File/-Directory replaced; backup-nic-driver falls back to
+  DriverStore copies where DISM/pnputil export is absent (Win7);
+  prepare-win7.bat reads disk size via WMI.
+- Known limit: Embedded lp.cab extraction still needs
+  Mount-DiskImage (Win8+) or a pre-cached lp.cab on a Win7 host;
+  it now fails with that exact message instead of a missing
+  cmdlet error.
+- Not yet verified on real Win7 hardware.

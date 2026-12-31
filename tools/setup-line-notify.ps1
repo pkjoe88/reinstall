@@ -4,9 +4,11 @@
 # at DONE (section 45). Empty input skips; existing file is kept
 # unless the user chooses to overwrite. Never blocks reinstall.
 $ErrorActionPreference = "Continue"
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 try {
     $data = Get-Volume -FileSystemLabel "REINSTALL-DATA" -ErrorAction Stop |
-        Where-Object DriveLetter | Select-Object -First 1
+        Where-Object { $_.DriveLetter } | Select-Object -First 1
     if (-not $data) { Write-Host "[line] REINSTALL-DATA not found; skipping."; exit 0 }
     $path = "$($data.DriveLetter):\line-notify.json"
     if (Test-Path -LiteralPath $path) {
@@ -15,10 +17,12 @@ try {
     }
     Write-Host "[line] Optional: LINE notification when reinstall finishes."
     $token = Read-Host "[line] LINE_CHANNEL_ACCESS_TOKEN (blank to skip)"
-    if ([string]::IsNullOrWhiteSpace($token)) { Write-Host "[line] Skipped."; exit 0 }
+    if (([string]::IsNullOrEmpty($token) -or $token.Trim() -eq "")) { Write-Host "[line] Skipped."; exit 0 }
     $userId = Read-Host "[line] LINE_USER_ID"
-    if ([string]::IsNullOrWhiteSpace($userId)) { Write-Host "[line] No user ID; skipped."; exit 0 }
-    $json = @{ token = $token.Trim(); userId = $userId.Trim() } | ConvertTo-Json -Compress
+    if (([string]::IsNullOrEmpty($userId) -or $userId.Trim() -eq "")) { Write-Host "[line] No user ID; skipped."; exit 0 }
+    $escToken = $token.Trim().Replace("\", "\\").Replace('"', '\"')
+    $escUser = $userId.Trim().Replace("\", "\\").Replace('"', '\"')
+    $json = ('{{"token":"{0}","userId":"{1}"}}' -f $escToken, $escUser)
     Set-Content -LiteralPath $path -Value $json -Encoding ascii -Force
     Write-Host "[line] Wrote $path"
 } catch {

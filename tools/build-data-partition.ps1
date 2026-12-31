@@ -85,6 +85,8 @@ param(
     [string]$Variant = "",
     [switch]$PreserveLast
 )
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 
 $ErrorActionPreference = "Stop"
 
@@ -107,7 +109,7 @@ function Get-MiB([long]$Bytes) {
 }
 function Get-TreeBytes([string]$Path) {
     if (-not (Test-Path $Path)) { return [long]0 }
-    $sum = (Get-ChildItem $Path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    $sum = (Get-ChildItem $Path -Recurse | Where-Object { -not $_.PSIsContainer } -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
     if ($null -eq $sum) { return [long]0 }
     return [long]$sum
 }
@@ -382,7 +384,7 @@ try {
             # stash (e.g. both Win10 and Win11 ISO caches) cannot
             # fit, stop before deleting DATA instead of failing
             # halfway through the restore.
-            $stashBytes = (Get-ChildItem $stashDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+            $stashBytes = (Get-ChildItem $stashDir -Recurse | Where-Object { -not $_.PSIsContainer } -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
             if ([long]$stashBytes -gt 19GB) {
                 Fail ("Stashed caches are {0} MiB and will not fit the fixed 20 GB REINSTALL-DATA. DATA was not deleted; caches are also stashed in C:\prepare-data-stash. Keep only one version cache on DATA and re-run." -f (Get-MiB ([long]$stashBytes)))
             }
@@ -421,7 +423,7 @@ try {
         foreach ($cacheItem in @("cache\windows.iso", "fod", "updates")) {
             $cachePath = Join-Path $dataRoot $cacheItem
             if (Test-Path $cachePath) {
-                $cacheBytes = (Get-ChildItem $cachePath -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                $cacheBytes = (Get-ChildItem $cachePath -Recurse | Where-Object { -not $_.PSIsContainer } -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
                 Write-Host ("  Cache kept: {0} ({1} MiB). Hash is verified before reuse." -f $cachePath, (Get-MiB ([long]$cacheBytes)))
             } else {
                 Write-Host ("  Cache absent: {0} (will be downloaded this run)." -f $cachePath)
@@ -493,7 +495,7 @@ try {
     # kit is running from, never in preserve mode.
     if (-not $PreserveLast) {
         $kitDrive = $null
-        if ($PSScriptRoot -match "^([A-Za-z]):") { $kitDrive = $Matches[1].ToUpper() }
+        if ($script:ToolsDir -match "^([A-Za-z]):") { $kitDrive = $Matches[1].ToUpper() }
         if (($last.DriveLetter -ne "C") -and ($last.PartitionNumber -ne $sysPart.PartitionNumber) -and ($kitDrive -ne ([string]$last.DriveLetter).ToUpper())) {
             Write-Host ("[5/6] Preserve is off and {0}: is not DATA. Deleting {0}: (starts {1} MiB, ends {2} MiB) and creating DATA fresh..." -f $last.DriveLetter, $lastStartMiB, $lastEndMiB)
             try {

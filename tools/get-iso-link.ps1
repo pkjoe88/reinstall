@@ -24,6 +24,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutFile
 )
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 
 $ErrorActionPreference = "Stop"
 
@@ -66,8 +68,8 @@ try {
             $n = 0
             if ([long]::TryParse([string]$len, [ref]$n)) {
                 Write-Host ("      Link answers HEAD, Content-Length {0} bytes." -f $n)
-                if ($n -lt 1000000000) {
-                    Fail ("The link answers HEAD but reports only {0} bytes; the real ISO is about 5,268,121,600 bytes. The link looks wrong; do not use it." -f $n)
+                if ($n -lt 100000000) {
+                    Fail ("The link answers HEAD but reports only {0} bytes; Win7 ISOs are about 2.5-3.6 GB. The link looks wrong; do not use it." -f $n)
                 }
             }
         }
@@ -75,7 +77,7 @@ try {
         Write-Host ("      HEAD check failed ({0}); continuing anyway, the installer will verify the ISO size and SHA." -f $_.Exception.Message)
     }
 
-    Set-Content -Path $OutFile -Value $url -NoNewline -Encoding Ascii -ErrorAction Stop
+    [System.IO.File]::WriteAllText($OutFile, $url, [System.Text.Encoding]::ASCII)
     Write-Host ""
     Write-Host "[OK] Fresh ISO link generated (valid about 6 hours):"
     Write-Host ("  {0}" -f $url)

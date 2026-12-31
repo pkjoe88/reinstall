@@ -1,5 +1,5 @@
 # download-win7-extras.ps1 (Section 87, Win7 independent kit)
-# Runs on the prepare host (Win10/11, PowerShell 5.1). Caches into
+# Runs on the prepare host (Win7 PS2.0 via ps2-compat, or Win10/11). Caches into
 # REINSTALL-DATA\win7\ everything first-boot needs offline:
 #   - KB3140245 .msu (TLS 1.1/1.2 WinHTTP default protocols)
 #   - Embedded only: zh-TW lp.cab extracted from the MUI ISO
@@ -10,6 +10,8 @@ param(
     [string]$Arch = "x64",
     [string]$MuiIsoFileName = ""
 )
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 $ErrorActionPreference = "Stop"
 
 $vol = Get-Volume -FileSystemLabel "REINSTALL-DATA" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -54,6 +56,9 @@ if ($Edition -eq "EMBEDDED") {
         $muiIso = Join-Path $env:TEMP $MuiIsoFileName
         Write-Host "Downloading MUI ISO to TEMP (about 1.3 GB, not cached in DATA)..."
         Invoke-WebRequest -Uri ([string]$resp.url) -OutFile $muiIso -UseBasicParsing -TimeoutSec 1800
+        if (-not (Get-Command Mount-DiskImage -ErrorAction SilentlyContinue)) {
+            throw "Embedded lp.cab extraction needs Mount-DiskImage (Win8+); on a Win7 prepare host, pre-cache lp-zh-TW-$Arch.cab in DATA\win7 or prepare from Win10/11."
+        }
         $img = Mount-DiskImage -ImagePath $muiIso -PassThru
         try {
             $letter = ($img | Get-Volume).DriveLetter

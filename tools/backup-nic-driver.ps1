@@ -40,6 +40,8 @@
 # All output is in English. This script is pure ASCII with CRLF endings.
 
 $ErrorActionPreference = "Stop"
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 
 $Repo = "pkjoe88/reinstall"
 $AssetName = "intel-nic-driver.zip"
@@ -70,8 +72,21 @@ function Export-AllDrivers {
         Write-Host ("      [drivers] Exporting all third-party drivers to {0} (DISM)..." -f $dest)
         $o = & dism.exe /online /export-driver /destination:$dest 2>&1 | Out-String
         $code = $LASTEXITCODE
+        if ($code -ne 0) {
+            # Section 108: Win7 DISM has no /export-driver. Fall back
+            # to copying every oem*.inf DriverStore folder by hand.
+            Write-Host "      [drivers] DISM export unavailable (Win7?); copying DriverStore oem packages..."
+            $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
+            foreach ($folder in @(Get-ChildItem $repo | Where-Object { $_.PSIsContainer })) {
+                $oemInfs = @(Get-ChildItem $folder.FullName -Filter "oem*.inf" -ErrorAction SilentlyContinue)
+                if ($oemInfs.Count -gt 0) {
+                    Copy-Item $folder.FullName (Join-Path $dest $folder.Name) -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+            $code = 0
+        }
         $infs = @(Get-ChildItem $dest -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue)
-        $bytes = (Get-ChildItem $dest -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+        $bytes = (Get-ChildItem $dest -Recurse | Where-Object { -not $_.PSIsContainer } -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
         Write-Host ("      [drivers] DISM exit {0}; {1} driver packages, {2} MiB in {3}." -f $code, $infs.Count, [math]::Round($bytes / 1MB), $dest)
         if ($code -ne 0) { Write-Host ("      [drivers] WARNING: DISM export reported errors; continuing. {0}" -f ($o.Trim() -replace "\s+", " ")) }
     } catch {
@@ -116,13 +131,13 @@ try {
             Fail ("Cannot find signed driver for adapter: {0} (InstanceId: {1})" -f $a.InterfaceDescription, $dev.InstanceId)
         }
         Write-Host ("      {0} -> {1}  version {2}  provider {3}" -f $a.InterfaceDescription, $signed.InfName, $signed.DriverVersion, $signed.DriverProviderName)
-        $drivers += [PSCustomObject]@{
-            Adapter    = $a.InterfaceDescription
-            InfName    = $signed.InfName
-            Version    = $signed.DriverVersion
-            Provider   = $signed.DriverProviderName
-            InstanceId = $dev.InstanceId
-        }
+        $drvObj = New-Object PSObject
+        $drvObj | Add-Member NoteProperty Adapter $a.InterfaceDescription
+        $drvObj | Add-Member NoteProperty InfName $signed.InfName
+        $drvObj | Add-Member NoteProperty Version $signed.DriverVersion
+        $drvObj | Add-Member NoteProperty Provider $signed.DriverProviderName
+        $drvObj | Add-Member NoteProperty InstanceId $dev.InstanceId
+        $drivers += $drvObj
     }
     # Dedupe by InfName: two ports can share one driver package.
     $drivers = @($drivers | Sort-Object InfName -Unique)
@@ -138,12 +153,23 @@ try {
             Write-Host ("      Exporting {0} with pnputil..." -f $d.InfName)
             pnputil /export-driver $d.InfName $dest
             if ($LASTEXITCODE -ne 0) {
-                Fail ("pnputil /export-driver {0} failed with exit code {1}." -f $d.InfName, $LASTEXITCODE)
+                # Section 108: Win7 pnputil has no /export-driver;
+                # copy the DriverStore folder holding this oem inf.
+                Write-Host "      pnputil export unavailable (Win7?); copying DriverStore folder..."
+                $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
+                $found = $null
+                foreach ($folder in @(Get-ChildItem $repo | Where-Object { $_.PSIsContainer })) {
+                    if (Test-Path (Join-Path $folder.FullName $d.InfName)) { $found = $folder; break }
+                }
+                if ($null -eq $found) {
+                    Fail ("Cannot export {0}: pnputil failed and no DriverStore folder holds it." -f $d.InfName)
+                }
+                Copy-Item (Join-Path $found.FullName "*") $dest -Recurse -Force
             }
         } else {
             Write-Host ("      {0} is an inbox driver; copying its DriverStore folder..." -f $d.InfName)
             $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
-            $candidates = @(Get-ChildItem $repo -Directory | Where-Object { $_.Name -like "$base.inf_*" -and (Test-Path (Join-Path $_.FullName $d.InfName)) })
+            $candidates = @(Get-ChildItem $repo | Where-Object { $_.PSIsContainer } | Where-Object { $_.Name -like "$base.inf_*" -and (Test-Path (Join-Path $_.FullName $d.InfName)) })
             if ($candidates.Count -eq 0) {
                 Fail ("Cannot find DriverStore folder for inbox driver {0}." -f $d.InfName)
             }

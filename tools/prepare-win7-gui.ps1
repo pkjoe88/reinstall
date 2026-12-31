@@ -8,7 +8,7 @@
 # The console window stays visible: stage-1 asks for the root password
 # there, and the detailed script output goes there. This window tails
 # prepare-win7.log for a step-level view.
-# Requires Windows PowerShell 5.1 + .NET Framework (built into Windows 10/11).
+# Runs on Windows 7 PowerShell 2.0 too (Section 108 ps2-compat).
 # Run as Administrator (the script offers to relaunch elevated).
 # This file is UTF-8 with BOM because the UI text is Traditional Chinese.
 
@@ -17,13 +17,14 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$script:entryPath = $PSCommandPath
+# Section 108: $MyInvocation.MyCommand.Path works on PS2.0;
+# the automatic script-path variables are PS3+ and empty on Win7.
+$script:entryPath = $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrEmpty($script:entryPath) -or -not (Test-Path $script:entryPath)) {
-    # Compiled to an EXE with PS2EXE, $PSCommandPath may not point at the
-    # EXE; the current process image is the EXE itself.
     $script:entryPath = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 }
 $script:toolsDir = Split-Path -Parent $script:entryPath
+. (Join-Path $script:toolsDir "ps2-compat.ps1")
 $script:batPath = Join-Path $script:toolsDir "prepare-win7.bat"
 $script:logPath = Join-Path $script:toolsDir "prepare-win7.log"
 $script:proc = $null

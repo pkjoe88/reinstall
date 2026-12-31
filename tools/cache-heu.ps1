@@ -14,6 +14,8 @@
 #
 # This script is pure ASCII with CRLF endings.
 
+$script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $script:ToolsDir "ps2-compat.ps1")
 $DataLabel = "REINSTALL-DATA"
 $CacheDirName = "cache"
 
@@ -42,7 +44,7 @@ try {
         Remove-Item $staleMas -Force -ErrorAction Stop
         Write-Log "[HEU] Removed stale Microsoft-Activation-Script-chts.zip from DATA cache (section 105: Win7 does not carry MAS)."
     }
-    $heuSrc = Join-Path $PSScriptRoot "HEU_KMS_Activator.zip"
+    $heuSrc = Join-Path $script:ToolsDir "HEU_KMS_Activator.zip"
     if (-not (Test-Path $heuSrc)) {
         Write-Log "[HEU] No HEU_KMS_Activator.zip next to this script; skipped."
     } else {

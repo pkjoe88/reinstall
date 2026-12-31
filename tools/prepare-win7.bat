@@ -114,6 +114,7 @@ if not exist "%TOOLS_DIR%download-win7-extras.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%cache-heu.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%setup-line-notify.ps1" goto :missing_files
 if not exist "%TOOLS_DIR%get-iso-link.ps1" goto :missing_files
+if not exist "%TOOLS_DIR%ps2-compat.ps1" goto :missing_files
 if not exist "%REINSTALL_BAT%" goto :missing_files
 call :log "All required files are present."
 
@@ -141,7 +142,7 @@ if "%DEFENDER_RT%"=="ON" goto :fail_defender
 REM --- show system disk size before asking (2026-12-11: the old prompt
 REM asked for OS size without showing the disk size or the DATA remainder,
 REM so the user had to decide blind) ---
-for /f %%G in ('powershell -NoLogo -NoProfile -NonInteractive -Command "[int]((Get-Partition -DriveLetter C | Get-Disk).Size / 1MB)"') do set "DISK_MIB=%%G"
+for /f %%G in ('powershell -NoLogo -NoProfile -NonInteractive -Command "$l=Get-WmiObject Win32_LogicalDiskToPartition | Where-Object { $_.Dependent -match 'C:' } | Select-Object -First 1; if ($l.Antecedent -match 'Disk #(\d+)') { $d=Get-WmiObject Win32_DiskDrive | Where-Object { $_.Index -eq [int]$Matches[1] }; [int]($d.Size / 1MB) }"') do set "DISK_MIB=%%G"
 if not defined DISK_MIB goto :ask_os_size
 if %DISK_MIB% LEQ 0 goto :ask_os_size
 set /a DISK_GB=DISK_MIB / 1024
@@ -304,7 +305,7 @@ exit /b 1
 
 :missing_files
 call :log "[FAIL] A required file is missing. Run this script from the fork tools folder with reinstall.bat in the parent folder."
-call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-win7-extras.ps1, cache-heu.ps1, setup-line-notify.ps1, get-iso-link.ps1, and ..\reinstall.bat."
+call :log "[FAIL] Needed: build-data-partition.ps1, backup-preserved-d.ps1, backup-nic-driver.ps1, download-win7-extras.ps1, cache-heu.ps1, setup-line-notify.ps1, get-iso-link.ps1, ps2-compat.ps1, and ..\reinstall.bat."
 exit /b 1
 
 :fail_defender
