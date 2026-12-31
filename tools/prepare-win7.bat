@@ -242,8 +242,8 @@ call :log "[preserve] WARNING: The preserved partition itself will be gone. Take
 
 REM --- Step 2: driver backup ---
 call :log "[2/5] Backing up all drivers into DATA (NIC zip plus full DISM export)..."
-powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%backup-nic-driver.ps1"
-if errorlevel 1 call :log "[2/5] WARNING: driver backup failed; continuing anyway (Section 110, backup never blocks reinstall)."
+powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%backup-nic-driver.ps1" -Arch %ARCH%
+if errorlevel 1 goto :fail_backup
 call :log "[2/5] Driver backup step done."
 
 REM --- Step 3: download .msu ---
@@ -326,7 +326,7 @@ call :log "[FAIL] See the log file for details. The reinstall was NOT started."
 exit /b 1
 
 :fail_backup
-call :log "[FAIL] Step 2 failed: NIC driver backup did not complete."
+call :log "[FAIL] Step 2 failed: NIC driver hard gate did not pass (Section 111)."
 call :log "[FAIL] See the log file for details. The reinstall was NOT started."
 exit /b 1
 

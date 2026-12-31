@@ -1055,3 +1055,11 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
   warns and continues on error. Without the NIC zip, trans.sh
   falls back to Intel download, then GitHub nic-driver-latest.
 - Not yet verified on real Win7 hardware.
+
+
+### 111. Win7 網卡驅動硬門檻（2026-12-31）
+
+- 阿達指出 GitHub nic-driver 備援是 Win11 用的、Win7 裝不裝得上未驗，遠端沒網路全毀。實查：nic-driver-latest 資產回 404（根本不存在），Win7 路徑移除此備援、不再計入。
+- 硬門檻（prepare Step 2，推翻 §110 不擋原則、只限網卡）：備份 INF 含目前網卡硬體 ID（VEN/DEV）且有 .sys，或 Intel 官方 Win7 legacy 包（prowin32legacy 45,118,104／prowinx64legacy 51,490,824 bytes，2026-12-31 實測可達、INF 含 I210 DEV_1533）已下載驗大小存 DATA\intel-nic-win7-legacy.exe；兩者皆無 exit 1，prepare 停、系統不動。
+- trans.sh Win7 順序：DATA 驗證備份 zip → DATA Intel legacy 包 → Intel 下載；GitHub 備援只留非 Win7。
+- 未真機驗。

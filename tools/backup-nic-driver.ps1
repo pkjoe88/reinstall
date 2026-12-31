@@ -35,16 +35,23 @@
 # is logged and never fails the NIC backup. The NIC zip above
 # stays: trans.sh needs it during the install stage.
 #
-# Section 110: driver backup is best-effort and NEVER blocks the
-# reinstall. Any failure below logs a WARNING and exits 0; prepare
-# continues. Without the NIC zip, trans.sh falls back to the Intel
-# download, then the GitHub nic-driver-latest backup.
+# Section 110: full driver backup is best-effort and never blocks.
+# Section 111: the NIC driver is a HARD GATE. A Win7 machine with
+# no network after reinstall is unreachable, so prepare must prove
+# a usable NIC driver exists BEFORE the reinstall starts: either
+# (a) the exported backup INF contains the adapter hardware ID
+# (PCI VEN/DEV), or (b) the official Intel Win7 legacy package
+# (prowin32legacy/prowinx64legacy, pinned size) is cached in DATA.
+# The GitHub nic-driver-latest fallback is NOT counted: verified
+# 2026-12-31 it returns 404 (no such release) and its OS support
+# was never verified for Win7. If neither (a) nor (b) holds, this
+# script exits 1 and prepare stops; the system is untouched.
 #
-# Exit codes: 0 = backed up, already backed up, or failed with a
-# warning (see log);
-# 1 = failed (the message says what to do next).
+# Exit codes: 0 = hard gate passed;
+# 1 = hard gate failed (message says what is missing).
 # All output is in English. This script is pure ASCII with CRLF endings.
 
+param([string]$Arch = "x86")
 $ErrorActionPreference = "Stop"
 $script:ToolsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $script:ToolsDir "ps2-compat.ps1")
@@ -96,6 +103,61 @@ function Find-DriverStoreFolderForOem([string]$OemInf) {
         }
     }
     return $null
+}
+
+
+function Get-HardwareId([string]$InstanceId) {
+    # PCI\VEN_8086&DEV_1533&SUBSYS_... -> VEN_8086&DEV_1533
+    if ($InstanceId -match "(?i)VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})") {
+        return ("VEN_{0}&DEV_{1}" -f $Matches[1].ToUpper(), $Matches[2].ToUpper())
+    }
+    return $null
+}
+
+function Test-InfHasHardwareId([string]$Dir, [string]$HardwareId) {
+    # Section 111 hard gate (a): an exported INF must name this
+    # exact adapter, and a .sys must sit next to the package.
+    if (-not $HardwareId) { return $false }
+    $infs = @(Get-ChildItem $Dir -Recurse -Filter "*.inf" -ErrorAction SilentlyContinue)
+    $sys = @(Get-ChildItem $Dir -Recurse -Filter "*.sys" -ErrorAction SilentlyContinue)
+    if ($sys.Count -eq 0) { return $false }
+    foreach ($inf in $infs) {
+        try { $text = [System.IO.File]::ReadAllText($inf.FullName) } catch { continue }
+        if ($text.ToUpper().Contains($HardwareId)) { return $true }
+    }
+    return $false
+}
+
+function Get-IntelLegacyPackage([string]$DataDrive, [string]$Arch) {
+    # Section 111 hard gate (b): cache the official Intel Win7
+    # legacy package in DATA while prepare still has network.
+    # URL and size verified reachable 2026-12-31; the package INF
+    # (e1r6232.inf) contains PCI\VEN_8086&DEV_1533 (I210).
+    if ($Arch -eq "x64") {
+        $name = "prowinx64legacy.exe"; $expect = 51490824
+    } else {
+        $name = "prowin32legacy.exe"; $expect = 45118104
+    }
+    $url = "https://downloadmirror.intel.com/18713/eng/" + $name
+    $dest = ("{0}:\intel-nic-win7-legacy.exe" -f $DataDrive)
+    if ((Test-Path $dest) -and ((Get-Item $dest).Length -eq $expect)) {
+        Write-Host ("      [nic-gate] Intel Win7 legacy package already cached: {0} ({1} bytes)." -f $dest, $expect)
+        return $true
+    }
+    try {
+        Write-Host ("      [nic-gate] Downloading Intel Win7 legacy package {0} ..." -f $url)
+        Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 1800
+    } catch {
+        Write-Host ("      [nic-gate] WARNING: Intel legacy download failed: {0}" -f $_.Exception.Message)
+        return $false
+    }
+    if ((Test-Path $dest) -and ((Get-Item $dest).Length -eq $expect)) {
+        Write-Host ("      [nic-gate] Intel Win7 legacy package cached: {0} ({1} bytes)." -f $dest, $expect)
+        return $true
+    }
+    $got = 0; if (Test-Path $dest) { $got = (Get-Item $dest).Length }
+    Write-Host ("      [nic-gate] WARNING: Intel legacy package size mismatch: got {0}, expected {1}." -f $got, $expect)
+    return $false
 }
 
 function Export-AllDrivers {
@@ -273,6 +335,18 @@ try {
     }
     Write-Host ("      Created {0} ({1} bytes)." -f $ZipPath, $zipSize)
 
+    Write-Host "[5b/8] Verifying NIC driver hard gate (Section 111)..."
+    $script:NicGateBackup = $false
+    foreach ($d in $drivers) {
+        $hwid = Get-HardwareId $d.InstanceId
+        if ($hwid -and (Test-InfHasHardwareId $ExportDir $hwid)) {
+            Write-Host ("      [nic-gate] Backup INF matches adapter hardware ID {0} ({1})." -f $hwid, $d.Adapter)
+            $script:NicGateBackup = $true
+        } else {
+            Write-Host ("      [nic-gate] WARNING: no exported INF contains hardware ID {0} ({1})." -f $hwid, $d.Adapter)
+        }
+    }
+
     Write-Host "[6/8] Checking for REINSTALL-DATA partition..."
     $dataVol = Get-Volume -FileSystemLabel "REINSTALL-DATA" -ErrorAction SilentlyContinue | Where-Object { $null -ne $_.DriveLetter } | Select-Object -First 1
     if ($null -ne $dataVol) {
@@ -283,13 +357,22 @@ try {
         if (($null -eq $copied) -or ($copied.Length -ne $zipSize)) {
             Fail ("Copy to {0} failed (size mismatch or missing file)." -f $dataPath)
         }
+        $intelOk = Get-IntelLegacyPackage ([string]$dataVol.DriveLetter) $Arch
+        if (-not $script:NicGateBackup -and -not $intelOk) {
+            Fail "NIC HARD GATE FAILED: backup INF does not match the adapter hardware ID and the Intel Win7 legacy package could not be cached in DATA. Reinstall NOT started; fix the NIC driver backup or network download first."
+        }
+        Write-Host ("      [nic-gate] PASSED (backup verified: {0}; Intel legacy cached: {1})." -f $script:NicGateBackup, $intelOk)
         Write-Host ""
         Write-Host "DONE. Driver backup saved to DATA partition:"
         Write-Host ("  {0} ({1} bytes)" -f $dataPath, $copied.Length)
         Write-Host "  Next reinstall will read it from there; no network needed."
         exit 0
     }
-    Write-Host "      No REINSTALL-DATA partition found. Falling back to GitHub upload."
+    Write-Host "      No REINSTALL-DATA partition found."
+    if (-not $script:NicGateBackup) {
+        Fail "NIC HARD GATE FAILED: no DATA partition and backup INF does not match the adapter hardware ID. Reinstall NOT started."
+    }
+    Write-Host "      [nic-gate] PASSED (backup verified). GitHub upload is extra only, not counted as a Win7 fallback."
 
     Write-Host "[7/8] Checking GitHub CLI (gh)..."
     $version = ($drivers | Sort-Object InfName | Select-Object -First 1).Version
@@ -367,7 +450,7 @@ try {
     exit 0
 } catch {
     Write-Host ""
-    Write-Host ("WARNING: driver backup did not complete: {0}" -f $_.Exception.Message)
-    Write-Host "WARNING: continuing without it; trans.sh falls back to Intel/GitHub NIC driver."
-    exit 0
+    Write-Host ("FAIL: NIC driver hard gate did not pass: {0}" -f $_.Exception.Message)
+    Write-Host "FAIL: reinstall NOT started. A Win7 machine with no NIC driver is unreachable; fix this first."
+    exit 1
 }

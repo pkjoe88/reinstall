@@ -7840,6 +7840,32 @@ install_windows() {
         return 1
     }
 
+    # Section 111: Intel Win7 legacy package cached in DATA by
+    # prepare (prowin32legacy/prowinx64legacy). Second layer after
+    # the verified backup zip. The GitHub nic-driver-latest asset
+    # returned 404 on 2026-12-31 and its Win7 support was never
+    # verified, so the Win7 path no longer counts it as a fallback.
+    copy_data_part_intel_legacy() {
+        local path=$1
+        if [ -f /data-cache/intel-nic-win7-legacy.exe ]; then
+            cp /data-cache/intel-nic-win7-legacy.exe "$path"
+            return $?
+        fi
+        local data_dev rc
+        data_dev=$(find_data_part_dev)
+        [ -n "$data_dev" ] || return 1
+        mkdir -p /data
+        mount -t ntfs3 -o ro,nocase "$data_dev" /data 2>/dev/null || return 1
+        if [ -f /data/intel-nic-win7-legacy.exe ]; then
+            cp /data/intel-nic-win7-legacy.exe "$path"
+            rc=$?
+            umount /data 2>/dev/null || true
+            return $rc
+        fi
+        umount /data 2>/dev/null || true
+        return 1
+    }
+
     # 從 fork GitHub Releases 的 nic-driver-latest 指標抓備份的網卡驅動包。
     # 備份腳本（tools/backup-nic-driver.ps1）每次重灌前把正在用的網卡驅動
     # 匯出上傳成版本化 Release（intel-nic-<版本>-<日期>），同時把
@@ -7915,11 +7941,20 @@ install_windows() {
         # 60 秒逾時重試 5 次都一樣），改抓 GitHub Releases 上的備份包；
         # GitHub 也抓不到時，沿用原流程（後面解壓找不到 .inf 會照原樣報錯，
         # 不新增失敗模式）。
+        # Section 111 order: verified DATA backup zip first, DATA
+        # Intel Win7 legacy package second, Intel download third.
+        # GitHub fallback only for non-Win7 targets.
         if copy_data_part_nic_driver $drv/intel.zip; then
             info "Using NIC driver backup from REINSTALL-DATA partition"
+        elif [ "$product_ver" = '7' ] && copy_data_part_intel_legacy $drv/intel.zip; then
+            info "Using Intel Win7 legacy package cached in REINSTALL-DATA partition"
         elif ! download_via_browser "$url" $drv/intel.zip; then
-            warn "Intel driver download via browser failed, trying GitHub backup"
-            download_github_nic_driver $drv/intel.zip || warn "GitHub backup download failed too, continuing with Intel flow"
+            if [ "$product_ver" = '7' ]; then
+                warn "Intel Win7 legacy download failed; no GitHub fallback counted for Win7 (Section 111)"
+            else
+                warn "Intel driver download via browser failed, trying GitHub backup"
+                download_github_nic_driver $drv/intel.zip || warn "GitHub backup download failed too, continuing with Intel flow"
+            fi
         fi
 
         # inf 可能是 UTF-16 LE？因此用 rg 搜索
@@ -7958,7 +7993,17 @@ install_windows() {
         # 由于上面使用了 || true，因此确认下解压后是否有 inf 文件
         # 解壓後沒有 .inf（瀏覽器下載到錯誤頁面、或 Intel 包結構異常）時，
         # 再試一次 GitHub 備份包；GitHub 也沒有才照原樣報錯。
-        if ! is_have_inf_in_intel_dir; then
+        if ! is_have_inf_in_intel_dir && [ "$product_ver" = '7' ]; then
+            # Section 111: backup zip had no usable INF; try the
+            # DATA-cached Intel Win7 legacy package, then download.
+            warn "No .inf in NIC package, trying Intel Win7 legacy layers"
+            rm -rf $drv/intel
+            if copy_data_part_intel_legacy $drv/intel.zip || download_via_browser "$url" $drv/intel.zip; then
+                unzip -o -d $drv/intel/ $drv/intel.zip || true
+                convert_backslashes $drv/intel
+            fi
+        fi
+        if ! is_have_inf_in_intel_dir && [ "$product_ver" != '7' ]; then
             warn "No .inf file in Intel driver package, trying GitHub backup"
             rm -rf $drv/intel
             if download_github_nic_driver $drv/intel.zip; then
