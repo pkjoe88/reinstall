@@ -144,12 +144,31 @@ function Get-IntelLegacyPackage([string]$DataDrive, [string]$Arch) {
         Write-Host ("      [nic-gate] Intel Win7 legacy package already cached: {0} ({1} bytes)." -f $dest, $expect)
         return $true
     }
-    try {
-        Write-Host ("      [nic-gate] Downloading Intel Win7 legacy package {0} ..." -f $url)
-        Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 1800
-    } catch {
-        Write-Host ("      [nic-gate] WARNING: Intel legacy download failed: {0}" -f $_.Exception.Message)
-        return $false
+    # Section 112: Win7 PS2.0/.NET 3.5 cannot do TLS 1.2 to Intel
+    # (connection closed, 2026-12-31) even with SecurityProtocol
+    # forced. Try downloaders that carry their own TLS first:
+    # cygwin curl (installed by reinstall.bat on this host),
+    # then certutil (WinHTTP), then Invoke-WebRequest.
+    Write-Host ("      [nic-gate] Downloading Intel Win7 legacy package {0} ..." -f $url)
+    $downloaded = $false
+    $curlExe = Join-Path $env:SystemDrive "cygwin\bin\curl.exe"
+    if (Test-Path $curlExe) {
+        & $curlExe -L --insecure --fail -o $dest $url
+        if (($LASTEXITCODE -eq 0) -and (Test-Path $dest) -and ((Get-Item $dest).Length -eq $expect)) { $downloaded = $true }
+        else { Write-Host "      [nic-gate] cygwin curl download did not produce the expected file; trying next method." }
+    }
+    if (-not $downloaded) {
+        & certutil.exe -urlcache -f -split $url $dest | Out-Null
+        if ((Test-Path $dest) -and ((Get-Item $dest).Length -eq $expect)) { $downloaded = $true }
+        else { Write-Host "      [nic-gate] certutil download did not produce the expected file; trying next method." }
+    }
+    if (-not $downloaded) {
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing -TimeoutSec 1800
+        } catch {
+            Write-Host ("      [nic-gate] WARNING: Intel legacy download failed: {0}" -f $_.Exception.Message)
+            return $false
+        }
     }
     if ((Test-Path $dest) -and ((Get-Item $dest).Length -eq $expect)) {
         Write-Host ("      [nic-gate] Intel Win7 legacy package cached: {0} ({1} bytes)." -f $dest, $expect)

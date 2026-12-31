@@ -298,7 +298,21 @@ call :log "[6/6] Starting reinstall.bat..."
 call "%REINSTALL_BAT%" windows --iso "%ISO_URL%" --image-name "%IMAGE_NAME%" --os-size-gb %OS_SIZE% %FORCE_BOOT_ARG%
 set "REINSTALL_EXIT=%ERRORLEVEL%"
 call :log "reinstall.bat finished. Exit code: %REINSTALL_EXIT%"
+REM Section 112: never tell the user to reboot unless the GRUB
+REM boot config actually landed. 2026-12-31 stage-1 died on a
+REM console echo after GRUB install, grub.cfg was missing, and
+REM reboot landed on the grub> prompt.
+set "GRUBCFG=%SystemDrive%\grub.cfg"
+if "%BOOTMODE%"=="MBR" set "GRUBCFG=%SystemDrive%\grub\grub.cfg"
+if not exist "%GRUBCFG%" goto :fail_grubcfg
+for %%A in ("%GRUBCFG%") do if %%~zA LSS 100 goto :fail_grubcfg
+call :log "grub.cfg verified: %GRUBCFG% - safe to reboot into stage-1."
 exit /b %REINSTALL_EXIT%
+
+:fail_grubcfg
+call :log "[FAIL] grub.cfg is missing or empty: %GRUBCFG% - stage-1 did not finish writing the boot config."
+call :log "[FAIL] Do NOT reboot (you would land on the grub> prompt). Fix the cause above and run this script again."
+exit /b 1
 
 :not_admin
 call :log "[FAIL] Please run this script as Administrator."

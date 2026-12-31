@@ -161,7 +161,12 @@ echo_color_text() {
     color="$1"
     shift
     plain="\e[0m"
-    echo -e "$color$*$plain"
+    # Section 112: on Win7 the console stderr handle can die
+    # mid-run (grub-install/bcdedit, "cannot write to the
+    # specified device"); a failed info echo must never abort
+    # stage-1 before grub.cfg is written (2026-12-31: reboot
+    # landed on grub> with no grub.cfg).
+    echo -e "$color$*$plain" 2>/dev/null || echo "$*" 2>/dev/null || true
 }
 
 error_and_exit() {
@@ -6122,6 +6127,10 @@ EOF
         info grub
         echo $target_cfg
 
+        # Section 112: a stale read-only grub.cfg/dir from a prior
+        # round must not block the write.
+        chmod -R u+w "$(dirname "$target_cfg")" 2>/dev/null || true
+        rm -f "$target_cfg" 2>/dev/null || true
         echo '### BEGIN reinstall.sh ###' >$target_cfg
 
         get_function_content load_grubenv_if_not_loaded >>$target_cfg
@@ -6145,6 +6154,13 @@ menuentry "$(get_entry_name)" --unrestricted {
 }
 EOF
         echo '### END reinstall.sh ###' >>$target_cfg
+
+        # Section 112: prove the boot config landed before anyone
+        # reboots into it. Missing/empty grub.cfg = grub> prompt.
+        if ! [ -s "$target_cfg" ] || ! grep -q 'menuentry' "$target_cfg"; then
+            error_and_exit "grub.cfg was not written correctly: $target_cfg (missing, empty, or no menuentry). Do NOT reboot; fix the write (read-only/ACL) and rerun."
+        fi
+        echo "grub.cfg verified: $target_cfg ($(wc -c <"$target_cfg") bytes)"
 
         # 设置重启引导项
         if is_use_local_grub; then

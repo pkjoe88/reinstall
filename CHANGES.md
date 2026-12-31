@@ -946,34 +946,21 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - DATA 15GB 改 20GB（阿達拍板，驅動備份要空間）：build-data-partition（target start、-Size、stash 上限 19GB、stash 清單加 drivers）、prepare .bat 與 GUI 估算公式（15360->20480）、download-updates 註解。既有 15GB DATA 起點與新 target 差 5120MiB，觸發既有 rebuild 路徑：快取 stash 到 C:、刪 DATA、碟尾重建 20GB、還原快取，log 說明。
 - 驗證：編碼/BOM/CRLF/括號平衡、跨檔 15GB 常數搜尋、三 variant 布局估算模擬。VM 無 pwsh，未做 PowerShell parse。未真機驗：下一輪 prepare 應見 [drivers] Exporting... 與套件數，first-boot log 應見 [DRIVER] pnputil exit... added/failed，DONE Edition 應印 IoTEnterpriseS 不再誤報。
 
-§87 GUI 選取狀態修復（2026-12-30，阿達錄影實測）：先選版本、再選
-位元後版本 radio 選取消失。根因：WinForms RadioButton 以父容器
-分組，七顆 radio 全直接放在 form 上是同一組，選 x86/x64 就取消
-版本選取。修法：版本與架構 radio 分別放進獨立 Panel 分組，選取
-互不干擾；加「目前選擇」摘要列即時顯示版本／位元／MBR 或 UEFI／
-OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM＋CRLF、
-括號平衡。未真機驗。
-
-## §100 DATA rebuild 修復＋Win7 自動更新（2026-12-30，win7 分支）
-- DATA rebuild 失敗根因：New-Partition 在碟尾 offset 用恰好 20GB，磁碟大小 floor 到 MiB 後可能超出實碟尾不到 1MiB，報 Not enough available capacity。改以實碟剩餘 bytes-1MiB 為上限。stash 前先清其他版本快取（Win7 清 cache\windows*.iso、windows10/11 .msu，§96 原則）、先算保留量 vs C: 可用空間不足明確報差額；失敗殘留 C:\prepare-data-stash 下次重跑自動還原進 DATA。主線同病一併修（main 分支）。
-- Win7 自動更新（阿達批准）：prepare 下載官方微軟更新鏈到 DATA\win7\updates（KB3020369→KB3125574 便利彙總→KB3172605→KB4490628→KB4474419 v3 SHA-2→KB4536952 x64→KB4534310 2020-01 最後免費每月彙總），URL 全微軟主機、大小逐檔核對；first-boot 新增 UPDATE 階段逐支 wusa 安裝、每支重開續裝、失敗 log 不擋 DONE、DONE LINE 註明更新結果。2020-01 後 ESU 需付費金鑰未含；不用 Simplix 第三方包。Embedded 同鏈、不適用者 log 跳過。
+## §100 DATA rebuild 修復（2026-12-30）
+- Win7 真機 log：DATA rebuild 在碟尾 offset 用恰好 20GB 建分區，磁碟大小 floor 到 MiB 後超出實碟尾不到 1MiB，New-Partition 報 Not enough available capacity。改以實碟剩餘 bytes-1MiB 為上限（rebuild 與 fresh create 兩處）。
+- stash 前先依 -Variant 清其他版本快取（§96 原則延伸到 rebuild）、先算保留量 vs C: 可用空間、不足明確報差額且不刪 DATA；失敗殘留 C:\prepare-data-stash 下次重跑自動還原。prepare 傳 -Variant WIN%WINVER%。
 - 未真機驗。
 
-## §101 HEU_KMS_Activator 放 D 槽（Win7 only，2026-12-30）
+## §102 DATA 被建到 98GB 修復＋dControl 放 D 槽（2026-12-30）
 
-- 阿達提供自己的 HEU_KMS_Activator.zip（4,656,471 bytes，內含 HEU_KMS_Activator_v65.0.2.exe），要求每次 Win7 重灌裝完自動移到 D 槽、不自動執行，比照 MAS（§89）；Win10/Win11 主線不用，不動 main。
-- zip 只放進 win7 kit 的 tools\ 與 DATA\cache\，不推上 GitHub 公開 repo（fork 只推腳本邏輯）。prepare Step 4b 的 download-mas.ps1 順帶把 kit 內的 zip 複製到 DATA\cache\HEU_KMS_Activator.zip；找不到 zip 就 log 跳過、不擋流程。DATA rebuild stash 的 cache\ 整包保留、§100 清其他版本快取的 pattern（windows*.iso／windows10/11 .msu）不會刪到它。
-- first-boot-win7 DONE 階段在 D: MYDATA 建好後、DATA 隱藏前，用 Shell.Application COM 解壓（Win7 無 Expand-Archive）到 D:\HEU_KMS_Activator\，驗 exe 存在；失敗 log 不擋 DONE，絕不自動執行。
-- 未真機驗：下一輪 prepare 應見 [HEU] Cached...，first-boot log 應見 [HEU] Copy placed at D:\HEU_KMS_Activator。
-
-## §102 DATA 被建到 98GB 修復（2026-12-30，win7 分支）
-
-- 根因：build-data-partition 第三條建立路徑 target 用 OS+installer 起點並以 maximum size 建立，§100 漏修這條；rebuild 失敗刪掉 DATA 後重跑走這條，DATA 填滿剩餘空間（240GB 碟上 98.3GB）。
-- 修法：所有路徑 DATA 固定碟尾 20GB，final create target 改碟尾起點、size 封頂 20GB；既有 DATA 加大小檢查，偏離就 rebuild（stash 快取保留，含 HEU zip、drivers、win7 更新），98GB 那台重跑自動重建回 20GB；relabel 路徑同驗起點+大小。
+- 根因（阿達截圖：240GB 碟、C 119GB、E REINSTALL-DATA 98.3GB）：build-data-partition 第三條建立路徑（無 DATA、最後分區是 C: 時的 shrink/no-shrink 路徑）target 用 $dataStartMiB（OS+installer 起點）並以 maximum size 建立，§100 只修了 rebuild 與 §63 兩處、漏了這條；§100 那輪 rebuild 失敗刪掉 DATA 後重跑，正好走這條，DATA 填滿 installer 後全部空間。
+- 修法：所有路徑 DATA 固定碟尾 20GB——final create target 改 $dataTargetStartMiB、size=min(20GB, 實碟剩餘-1MiB)；既有 DATA 驗證加大小檢查（起點或大小偏離 20GB 超過 32MiB 就 rebuild，stash 快取保留），98GB 那台重跑自動重建回 20GB；marker/empty relabel 路徑同樣驗起點+大小，空分區位置大小不對就刪掉同輪重建。preserve 路徑 size 同樣封頂 20GB。
+- dControl（阿達提供 dControl.zip 457,986 bytes，Win10/Win11 主線、比照 MAS）：zip 只進主線 kit tools\ 與 DATA\cache\，不推 GitHub；prepare Step 4b download-mas.ps1 順帶複製進 DATA\cache\dControl.zip，first-boot DONE 在 MYDATA 建好後解壓到 D:\dControl\、驗 dControl.exe，失敗 log 不擋、絕不自動執行。stash cache\ 整包保留、清其他版本快取不刪它。Win7 不放。
 - 未真機驗。
 
 ## §103 DATA 建立容量失敗重試＋只動 OS 碟（2026-12-30）
-- 同主線 §103：三條建立路徑統一 New-DataPartition，byte 精算留餘量、刷新後查 LargestFreeExtent 封頂、失敗重試一次；系統碟以 C: 為準 log 證據，其他碟不動。
+- 真機 log：刪 E: 後在 208456MiB 建 20480MiB DATA 報 Not enough available capacity（offset+size 頂滿碟尾 MiB 總數）。修法：三條建立路徑統一 New-DataPartition——byte 精算、size MiB 向下對齊留至少 1MiB 餘量、Update-HostStorageCache 後重查 LargestFreeExtent 並封頂、失敗縮 2MiB 重試一次、全程 log。
+- 系統碟以 C: 所在 DiskNumber 為準並 log 證據；最後分區不在系統碟就拒絕，其他碟絕不動（阿達明訂）。
 - 未真機驗。
 
 ## §104 磁碟代號衝突：D: 被第二顆碟佔走（2026-12-30）
@@ -982,84 +969,21 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
 - prepare build-data-partition 新增 Write-LetterMap：開始與每次刪分區後 log 全部代號對應碟/分區/標籤，代號遞補看得見。
 - 未真機驗。
 
-## §105 Win7 移除 MAS（2026-12-30）
+## §107 create-user-account.ps1 同步 Win7/PS2 相容修復（2026-12-30，main 分支）
 
-- 阿達明訂 Win7 不需要 Microsoft-Activation-Script-chts.zip（主線 MAS 不動）。
-- prepare Step 4b 改跑 cache-heu.ps1（原 download-mas.ps1 的 HEU 部分獨立出來）：不再下載 MAS；DATA\cache\ 既有 MAS zip 主動刪除。build-data §100 清其他版本快取 pattern 加 cache\Microsoft-Activation-Script-chts.zip，stash 不保留它；DATA 識別 marker 改 cache\HEU_KMS_Activator.zip。
-- first-boot-win7 移除 Install-MasSpareCopy 與 DONE 階段呼叫，不再解壓 MAS 到 C:\Microsoft-Activation-Script-chts。HEU 保留（§101）。
-- 未真機驗。
+- §105/§106 為 win7 分支 only，不進 main；本節只同步共用檔 tools/create-user-account.ps1（原與 win7 分支同一版，同 SHA 77de1862）。
+- Win7 靜態審計發現此檔在 Win7/PS2.0 整支失效（LocalAccounts 模組、Get-Content -Raw、[string]::IsNullOrWhiteSpace 皆不存在）。修法：Get-Command Get-LocalUser 偵測模組，有模組走原 LocalAccounts 路徑（Win10/11 主線行為不變），無模組走 net.exe user/localgroup 等價路徑；-Raw 改 [System.IO.File]::ReadAllText、IsNullOrWhiteSpace 改 helper、$PSCommandPath 改 $MyInvocation.MyCommand.Path，全版本等價。細節見 win7 分支 CHANGES §107。
+- 未真機驗（主線下一輪順帶驗 log 應見 LocalAccounts module found）；Win7 路徑明天重跑驗。
 
-## §106 Win7 首輪失敗修復：回應檔不存在的設定（2026-12-30）
+### 112. Win7 grub.cfg 缺失防呆＋Intel legacy 下載改路（2026-12-31）
 
-- 真機首輪（x86 Home Premium）：安裝中黑畫面、硬碟不動、ping 不到；重開後「安裝 Windows」錯誤對話框：無法處理自動安裝回應檔案 C:\Windows\Panther\...，某個元件或設定不存在；鍵鼠全動不了無法按確定。
-- 根因：windows.xml 的 OOBE HideOEMRegistrationScreen 是 Windows 8 才有的設定，Win7 不存在（cloudbase windows-imaging-tools 範本明註 Vista/7/2008/2008R2 要註解掉）。逐項核對其餘設定：ProtectYourPC=3、HideWirelessSetupInOOBE、powercpl PreferredPlan、ErrorReportingCore DisableWER、SQMApi CEIPEnabled、TerminalServices-LocalSessionManager、Networking-MPSSVC-Svc、PnpCustomizationsNonWinPE、Deployment RunSynchronous、Shell-Setup AutoLogon（specialize 合法 pass）、UserAccounts、International-Core 皆 Win7 有效，保留。
-- 修法（trans.sh 產生 autounattend 時，nt_ver=6.1）：刪 HideOEMRegistrationScreen 行；加 NetworkLocation=Work（Win7 有效）避免 OOBE 網路位置頁等輸入。Embedded 同為 6.1 同路徑。
-- USB 鍵鼠：不塞第三方 xHCI 驅動（來源不可靠）；README 提醒插 USB 2.0/PS2，流程全程無人值守不需輸入。
-- 自測：bash -n trans.sh 過；模擬 sed 後 XML well-formed、OOBE 段正確。未真機驗，阿達明天重裝驗證。
-
-## §107 Win7 重跑前靜態審計四修（2026-12-30，win7 分支）
-
-- 背景：§106 後、明天重跑前靜態審計（以 win7 head bac9bf4e 為底）再抓到四個必修洞，未修會在真機上以「卡住／帳號沒建／等人按」形式爆掉；本節只補靜態審計的洞，不宣稱修好就能跑通，全部未真機驗。
-- 修一 first-boot-win7.ps1：Get-State（原 28 行）、Send-LineNotify（56 行）、DONE 更新結果（346 行）用 Get-Content -Raw，-Raw 是 PS3+，Win7 PS2.0 沒有——Get-State 丟錯、階段不前進、resume 排程開機重跑，TLS 無限重開機迴圈，LINE 讀設定同樣全滅。改 [System.IO.File]::ReadAllText 並加 try/catch（讀不到回 TLS／跳過 LINE／更新結果 unknown，不讓 DONE 死掉）。全檔再 grep PS3+ 用法（-Tail、IsNullOrWhiteSpace、[ordered]、-in/-notin、ConvertFrom-Json、Expand-Archive、Get-CimInstance、Storage/LocalAccounts cmdlet、Get-ChildItem -File/-Directory、::new()、class）：除註解提及外無殘留；-contains/-notcontains、Get-WmiObject、New-Object -ComObject、Start-Sleep -Seconds 皆 PS2 可用。
-- 修二 create-user-account.ps1 在 Win7 整支失效：LocalAccounts 模組 cmdlet（Get/New/Set/Enable/Remove-LocalUser、Get/Add-LocalGroupMember）是 Win10/Server 2016+，另有 Get-Content -Raw（2 處）與 [string]::IsNullOrWhiteSpace（.NET 4.0，4 處）。查證此檔主線共用：win7 與 main 原本同一版（同 SHA 77de1862）。修法做版本判斷：Get-Command Get-LocalUser 找得到模組走原 LocalAccounts 路徑（主線行為不變），找不到（Win7）走 net.exe 等價路徑——net user <user> <密碼> /add /active:yes /expires:never 建 user、net localgroup Administrators <user> /add（1378 已是成員視為成功、事後重驗）、net user Administrator <密碼>＋/active:yes 啟用 Administrator、net user <root> /delete 刪 root，成員檢查解析 net localgroup 輸出、存在檢查用 net user 離開碼；每步失敗 throw、沿用原 try/catch 與「A+B 都驗過才刪 root」安全門。-Raw/IsNullOrWhiteSpace 改 ReadAllText/Test-IsNullOrWhiteSpace helper（全版本等價）；順修 $PSCommandPath（PS3+，PS2 為 $null、腳本不會自刪）改 $MyInvocation.MyCommand.Path。net.exe 路徑限制：不設 FullName/Description（純外觀）、密碼走 net.exe 參數（含雙引號的密碼可能失敗，LocalAccounts 路徑無此限）。
-- 修三 windows.xml specialize Shell-Setup 缺 ComputerName：OOBE 電腦名稱頁可能等人按（USB3 鍵鼠在 Win7 沒反應，按不了）。加 <ComputerName>*</ComputerName>（隨機名稱，specialize 合法 pass，Win7/10/11 皆合法）。影響面：只改 win7 分支的 windows.xml，main 不動；查證兩分支 windows.xml 與 trans.sh 原本都沒有 ComputerName 處理，不會重複元素；trans.sh 在 username=Administrator 時刪 AutoLogon，ComputerName 保留。選改 windows.xml 而非 trans.sh 注入：錨點唯一、不用 sed 猜位置、同開機重跑不會重複加。
-- 修四 trans.sh §106 NetworkLocation 插入不冪等：同開機重跑會重用 /tmp/autounattend.xml（已存在且 well-formed 就跳過下載），無守衛 sed 會插第二次 NetworkLocation。加 grep -q "<NetworkLocation>" 守衛；HideOEMRegistrationScreen 刪除本來就冪等。
-- 次要修：HEU 解壓 CopyHere 是非同步，原碼立刻驗 exe 會競態誤報；改輪詢等 exe 出現且 staging 檔案大小連續兩次（各 2 秒）不變才驗證搬移，上限約 120 秒，逾時仍無 exe 才 throw（log 不擋 DONE 不變）。README-win7.md 更新：§100 更新鏈（原寫「不跑 Windows Update、只裝 KB3140245」已過時）、Home Premium 無 RDP 與「Administrator RDP、DONE 後 RDP user」矛盾改分版別寫明、補 HEU 放 D 槽（§101/§105）。
-- push 目標：本節整包推 win7 分支；create-user-account.ps1 是共用檔，另備 win7-s107-main-push 同步推 main（同檔＋main 版 CHANGES 短條目，§105/§106 為 win7 only 不進 main），主線行為不變，推不推 main 由阿達點頭決定——不推的話兩分支此檔就此分岔，之後改此檔要記得兩邊。
-- 自測：bash -n trans.sh 過；模擬 nt 6.1 sed 連跑兩次 NetworkLocation 只出現一次、HideOEMRegistrationScreen 已刪、XML well-formed、ComputerName 只出現一次且在 specialize；ps1 括號/brace 平衡、純 ASCII 無 BOM、CRLF；grep 確認 first-boot-win7 無 -Raw/IsNullOrWhiteSpace 等 PS3+ 殘留，create-user-account 的 LocalAccounts cmdlet 只剩模組存在路徑（wrapper 內）、-Raw/IsNullOrWhiteSpace/$PSCommandPath 無殘留。VM 無 pwsh，未做 PowerShell parse。未真機驗：PS2 實跑（ReadAllText、net.exe 建帳號/加群組/啟用 Administrator/刪 root、net localgroup 輸出解析）、ComputerName * 是否跳過 Win7 OOBE 電腦名稱頁、HEU 輪詢、§100 更新鏈與 §106 回應檔修復本身，明天重跑一起驗。
-
-### 108. Win7 prepare host PS2.0 compatibility (2026-12-31)
-
-- Evidence: on the user's rebuilt Win7 Home Premium x86, the GUI
-  opened but disk info was unreadable and Start said
-  prepare-win7.bat was missing next to it. Root cause: the whole
-  prepare set assumed Win10/11 PowerShell 5.1 (automatic script
-  path variables are PS3+, Storage cmdlets are Win8+).
-- New tools/ps2-compat.ps1, dot-sourced by every prepare script,
-  defines shims only when the real cmdlet is missing: Storage
-  reads via WMI, writes via diskpart/format/label;
-  Invoke-WebRequest/RestMethod via HttpWebRequest (TLS 1.2);
-  Compress-Archive via Shell.Application; Get-NetAdapter /
-  Get-PnpDevice / Get-CimInstance via WMI.
-- GUI path via $MyInvocation.MyCommand.Path; setup-line-notify
-  drops IsNullOrWhiteSpace/ConvertTo-Json/simplified Where-Object;
-  get-iso-link drops Set-Content -NoNewline; Get-ChildItem
-  -File/-Directory replaced; backup-nic-driver falls back to
-  DriverStore copies where DISM/pnputil export is absent (Win7);
-  prepare-win7.bat reads disk size via WMI.
-- Known limit: Embedded lp.cab extraction still needs
-  Mount-DiskImage (Win8+) or a pre-cached lp.cab on a Win7 host;
-  it now fails with that exact message instead of a missing
-  cmdlet error.
-- Not yet verified on real Win7 hardware.
-
-## Section 110: Win7 driver backup mapping + never block reinstall (2026-12-31)
-
-- Real Win7 Home Premium x86: DATA built (F: 20479MiB), then
-  [drivers] copied 0 packages and step [3/8] failed with "Cannot
-  find PnP device for adapter: Intel(R) I210", stopping prepare.
-- Root causes: (1) Win32_PnPEntity.PNPClass exists only on Win8+;
-  the ps2-compat Get-PnpDevice shim filtered on it, so on Win7
-  every device was dropped. Mapping now uses
-  Win32_NetworkAdapter.PNPDeviceID with tolerant name matching
-  (strip (R)/(TM)/punctuation, partial match) as fallback.
-  (2) FileRepository folders hold original inf names, never
-  oemXX.inf (that name lives only in Windows\Inf), so the Win7
-  all-driver fallback copied 0 packages. It now enumerates
-  Windows\Inf\oem*.inf and copies the FileRepository folder whose
-  inf content digest matches (oem inf is a byte copy of the
-  original); no match copies the inf alone with a warning. The
-  NIC export fallback uses the same digest lookup.
-- Driver backup is best-effort and never blocks: backup script
-  failures log WARNING and exit 0, and prepare-win7.bat step 2
-  warns and continues on error. Without the NIC zip, trans.sh
-  falls back to Intel download, then GitHub nic-driver-latest.
-- Not yet verified on real Win7 hardware.
-
-
-### 111. Win7 網卡驅動硬門檻（2026-12-31）
-
-- 阿達指出 GitHub nic-driver 備援是 Win11 用的、Win7 裝不裝得上未驗，遠端沒網路全毀。實查：nic-driver-latest 資產回 404（根本不存在），Win7 路徑移除此備援、不再計入。
-- 硬門檻（prepare Step 2，推翻 §110 不擋原則、只限網卡）：備份 INF 含目前網卡硬體 ID（VEN/DEV）且有 .sys，或 Intel 官方 Win7 legacy 包（prowin32legacy 45,118,104／prowinx64legacy 51,490,824 bytes，2026-12-31 實測可達、INF 含 I210 DEV_1533）已下載驗大小存 DATA\intel-nic-win7-legacy.exe；兩者皆無 exit 1，prepare 停、系統不動。
-- trans.sh Win7 順序：DATA 驗證備份 zip → DATA Intel legacy 包 → Intel 下載；GitHub 備援只留非 Win7。
-- 未真機驗。
+- 真機：GRUB 裝好、bcdedit 成功，但 C:\grub\ 無 grub.cfg，
+  重開停 grub>；stage-1 尾段 echo write error Permission denied。
+  根因：console stderr handle 中途失效，info 的 echo 失敗在
+  set -e 下中止 stage-1，grub.cfg 還沒寫。
+- 修：echo_color_text 失敗不致命；寫 grub.cfg 前清唯讀/刪舊檔；
+  寫後驗證非空且含 menuentry，否則 error_and_exit 明講不要重開；
+  prepare-win7.bat 在 reinstall.bat 後再驗 grub.cfg，缺失就 FAIL
+  並明講不要重開。
+- Intel legacy 包 Win7 PS2.0/.NET3.5 TLS 連不上 Intel；下載改
+  cygwin curl → certutil → Invoke-WebRequest，逐法驗 pin 大小。
