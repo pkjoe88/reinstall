@@ -243,8 +243,8 @@ call :log "[preserve] WARNING: The preserved partition itself will be gone. Take
 REM --- Step 2: driver backup ---
 call :log "[2/5] Backing up all drivers into DATA (NIC zip plus full DISM export)..."
 powershell -NoProfile -ExecutionPolicy Bypass -File "%TOOLS_DIR%backup-nic-driver.ps1"
-if errorlevel 1 goto :fail_backup
-call :log "[2/5] Driver backup done."
+if errorlevel 1 call :log "[2/5] WARNING: driver backup failed; continuing anyway (Section 110, backup never blocks reinstall)."
+call :log "[2/5] Driver backup step done."
 
 REM --- Step 3: download .msu ---
 call :log "[3/5] Caching Win7 extras into DATA win7 folder..."

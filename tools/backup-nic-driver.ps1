@@ -35,7 +35,13 @@
 # is logged and never fails the NIC backup. The NIC zip above
 # stays: trans.sh needs it during the install stage.
 #
-# Exit codes: 0 = backed up (or already backed up, nothing to do);
+# Section 110: driver backup is best-effort and NEVER blocks the
+# reinstall. Any failure below logs a WARNING and exits 0; prepare
+# continues. Without the NIC zip, trans.sh falls back to the Intel
+# download, then the GitHub nic-driver-latest backup.
+#
+# Exit codes: 0 = backed up, already backed up, or failed with a
+# warning (see log);
 # 1 = failed (the message says what to do next).
 # All output is in English. This script is pure ASCII with CRLF endings.
 
@@ -52,6 +58,44 @@ $ZipPath = Join-Path $WorkDir $AssetName
 
 function Fail([string]$Message) {
     throw $Message
+}
+
+
+function Normalize-Name([string]$Name) {
+    # Section 110: tolerant adapter-name matching across WMI classes.
+    if ($null -eq $Name) { return "" }
+    $n = $Name.ToLowerInvariant()
+    $n = $n -replace "\(r\)", " " -replace "\(tm\)", " " -replace "[^a-z0-9]+", " "
+    return ($n -replace "\s+", " ").Trim()
+}
+
+function Get-FileDigest([string]$Path) {
+    # PS2.0 has no Get-FileHash; use .NET directly.
+    try {
+        $md5 = [System.Security.Cryptography.MD5]::Create()
+        $fs = [System.IO.File]::OpenRead($Path)
+        try { $hash = $md5.ComputeHash($fs) } finally { $fs.Close() }
+        return ([System.BitConverter]::ToString($hash) -replace "-", "")
+    } catch { return $null }
+}
+
+function Find-DriverStoreFolderForOem([string]$OemInf) {
+    # Section 110: FileRepository folders hold the ORIGINAL inf name,
+    # never oemXX.inf (that name lives only in Windows\Inf), so the
+    # old "folder containing oemXX.inf" search always found nothing
+    # on Win7. Windows\Inf\oemXX.inf is a byte copy of the original
+    # inf, so match by content digest instead.
+    $oemPath = Join-Path (Join-Path $env:SystemRoot "Inf") $OemInf
+    if (-not (Test-Path $oemPath)) { return $null }
+    $digest = Get-FileDigest $oemPath
+    if ($null -eq $digest) { return $null }
+    $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
+    foreach ($folder in @(Get-ChildItem $repo -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })) {
+        foreach ($inf in @(Get-ChildItem $folder.FullName -Filter "*.inf" -ErrorAction SilentlyContinue)) {
+            if ((Get-FileDigest $inf.FullName) -eq $digest) { return $folder }
+        }
+    }
+    return $null
 }
 
 function Export-AllDrivers {
@@ -76,12 +120,28 @@ function Export-AllDrivers {
             # Section 108: Win7 DISM has no /export-driver. Fall back
             # to copying every oem*.inf DriverStore folder by hand.
             Write-Host "      [drivers] DISM export unavailable (Win7?); copying DriverStore oem packages..."
-            $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
-            foreach ($folder in @(Get-ChildItem $repo | Where-Object { $_.PSIsContainer })) {
-                $oemInfs = @(Get-ChildItem $folder.FullName -Filter "oem*.inf" -ErrorAction SilentlyContinue)
-                if ($oemInfs.Count -gt 0) {
+            # Section 110: oemXX.inf names live in Windows\Inf, not in
+            # FileRepository folders (those hold original inf names),
+            # so enumerate Windows\Inf\oem*.inf and copy the matching
+            # FileRepository folder found by inf content digest.
+            $infDir = Join-Path $env:SystemRoot "Inf"
+            $oemInfs = @(Get-ChildItem $infDir -Filter "oem*.inf" -ErrorAction SilentlyContinue)
+            Write-Host ("      [drivers] Found {0} oem inf file(s) in {1}." -f $oemInfs.Count, $infDir)
+            foreach ($oem in $oemInfs) {
+                $folder = Find-DriverStoreFolderForOem $oem.Name
+                if ($null -ne $folder) {
                     Copy-Item $folder.FullName (Join-Path $dest $folder.Name) -Recurse -Force -ErrorAction SilentlyContinue
+                } else {
+                    # No DriverStore match: keep at least the inf itself
+                    # so the package is visible in the log/backup.
+                    $only = Join-Path $dest ([System.IO.Path]::GetFileNameWithoutExtension($oem.Name))
+                    New-Item -ItemType Directory -Force -Path $only | Out-Null
+                    Copy-Item $oem.FullName $only -Force -ErrorAction SilentlyContinue
+                    Write-Host ("      [drivers] WARNING: no DriverStore folder matched {0}; copied inf only." -f $oem.Name)
                 }
+            }
+            if ($oemInfs.Count -eq 0) {
+                Write-Host "      [drivers] No third-party oem drivers on this machine; nothing to copy."
             }
             $code = 0
         }
@@ -118,14 +178,35 @@ try {
 
     Write-Host "[3/8] Mapping adapters to driver packages..."
     $drivers = @()
+    # Section 110: map via Win32_NetworkAdapter.PNPDeviceID (present
+    # on Win7) instead of PnP friendly-name equality. Win32_PnPEntity
+    # has no PNPClass on Win7, so the old Get-PnpDevice -Class Net
+    # filter returned nothing there.
+    $wmiAdapters = @(Get-WmiObject Win32_NetworkAdapter -ErrorAction SilentlyContinue)
     foreach ($a in $adapters) {
-        $dev = Get-PnpDevice -Class Net -Status OK | Where-Object { $_.FriendlyName -eq $a.InterfaceDescription } | Select-Object -First 1
-        if ($null -eq $dev) {
+        $instanceId = $null
+        if ($a.PSObject.Properties["PNPDeviceID"] -and $a.PNPDeviceID) {
+            $instanceId = [string]$a.PNPDeviceID
+        }
+        if (-not $instanceId) {
+            $want = Normalize-Name $a.InterfaceDescription
+            $match = $null
+            foreach ($w in $wmiAdapters) {
+                $have = Normalize-Name ([string]$w.Name)
+                if ($have -eq $want) { $match = $w; break }
+                if ($null -eq $match -and $want -and ($have.Contains($want) -or $want.Contains($have))) { $match = $w }
+            }
+            if ($null -ne $match) { $instanceId = [string]$match.PNPDeviceID }
+        }
+        if (-not $instanceId) {
             Fail ("Cannot find PnP device for adapter: {0}" -f $a.InterfaceDescription)
         }
+        $dev = New-Object PSObject
+        $dev | Add-Member NoteProperty InstanceId $instanceId
         $signed = Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceID -eq $dev.InstanceId } | Select-Object -First 1
         if ($null -eq $signed) {
-            $signed = Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.Description -eq $a.InterfaceDescription } | Select-Object -First 1
+            $wantName = Normalize-Name $a.InterfaceDescription
+            $signed = Get-CimInstance Win32_PnPSignedDriver | Where-Object { (Normalize-Name ([string]$_.Description)) -eq $wantName } | Select-Object -First 1
         }
         if ($null -eq $signed) {
             Fail ("Cannot find signed driver for adapter: {0} (InstanceId: {1})" -f $a.InterfaceDescription, $dev.InstanceId)
@@ -156,11 +237,7 @@ try {
                 # Section 108: Win7 pnputil has no /export-driver;
                 # copy the DriverStore folder holding this oem inf.
                 Write-Host "      pnputil export unavailable (Win7?); copying DriverStore folder..."
-                $repo = Join-Path $env:SystemRoot "System32\DriverStore\FileRepository"
-                $found = $null
-                foreach ($folder in @(Get-ChildItem $repo | Where-Object { $_.PSIsContainer })) {
-                    if (Test-Path (Join-Path $folder.FullName $d.InfName)) { $found = $folder; break }
-                }
+                $found = Find-DriverStoreFolderForOem $d.InfName
                 if ($null -eq $found) {
                     Fail ("Cannot export {0}: pnputil failed and no DriverStore folder holds it." -f $d.InfName)
                 }
@@ -226,14 +303,14 @@ try {
         Write-Host ("        3. Upload: gh release create {0} --repo {1} --title 'NIC driver backup {0}' --notes 'Backed up by tools/backup-nic-driver.ps1' '{2}'" -f $tag, $Repo, $ZipPath)
         Write-Host ("        4. Update the latest pointer: gh release upload {0} '{1}' --repo {2} --clobber" -f $LatestTag, $ZipPath, $Repo)
         Write-Host ("      Zip kept at: {0}" -f $ZipPath)
-        exit 1
+        exit 0
     }
     gh auth status --hostname github.com
     if ($LASTEXITCODE -ne 0) {
         Write-Host "      gh is installed but not logged in. Log in once and re-run this script:"
         Write-Host "        gh auth login"
         Write-Host ("      Zip kept at: {0}" -f $ZipPath)
-        exit 1
+        exit 0
     }
     Write-Host "      gh is installed and logged in."
 
@@ -290,6 +367,7 @@ try {
     exit 0
 } catch {
     Write-Host ""
-    Write-Host ("FAILED: {0}" -f $_.Exception.Message)
-    exit 1
+    Write-Host ("WARNING: driver backup did not complete: {0}" -f $_.Exception.Message)
+    Write-Host "WARNING: continuing without it; trans.sh falls back to Intel/GitHub NIC driver."
+    exit 0
 }

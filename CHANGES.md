@@ -1032,3 +1032,26 @@ OS 大小，任何切換都更新。驗證：24 控制項矩形零重疊、BOM�
   it now fails with that exact message instead of a missing
   cmdlet error.
 - Not yet verified on real Win7 hardware.
+
+## Section 110: Win7 driver backup mapping + never block reinstall (2026-12-31)
+
+- Real Win7 Home Premium x86: DATA built (F: 20479MiB), then
+  [drivers] copied 0 packages and step [3/8] failed with "Cannot
+  find PnP device for adapter: Intel(R) I210", stopping prepare.
+- Root causes: (1) Win32_PnPEntity.PNPClass exists only on Win8+;
+  the ps2-compat Get-PnpDevice shim filtered on it, so on Win7
+  every device was dropped. Mapping now uses
+  Win32_NetworkAdapter.PNPDeviceID with tolerant name matching
+  (strip (R)/(TM)/punctuation, partial match) as fallback.
+  (2) FileRepository folders hold original inf names, never
+  oemXX.inf (that name lives only in Windows\Inf), so the Win7
+  all-driver fallback copied 0 packages. It now enumerates
+  Windows\Inf\oem*.inf and copies the FileRepository folder whose
+  inf content digest matches (oem inf is a byte copy of the
+  original); no match copies the inf alone with a warning. The
+  NIC export fallback uses the same digest lookup.
+- Driver backup is best-effort and never blocks: backup script
+  failures log WARNING and exit 0, and prepare-win7.bat step 2
+  warns and continues on error. Without the NIC zip, trans.sh
+  falls back to Intel download, then GitHub nic-driver-latest.
+- Not yet verified on real Win7 hardware.

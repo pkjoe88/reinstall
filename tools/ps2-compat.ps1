@@ -266,6 +266,8 @@ if (-not (Get-Command Get-NetAdapter -ErrorAction SilentlyContinue)) {
             $obj = New-Object PSObject
             $obj | Add-Member NoteProperty InterfaceDescription ([string]$a.Name)
             $obj | Add-Member NoteProperty Status $status
+            $obj | Add-Member NoteProperty PNPDeviceID ([string]$a.PNPDeviceID)
+            $obj | Add-Member NoteProperty NetConnectionID ([string]$a.NetConnectionID)
             $obj
         }
     }
@@ -276,7 +278,10 @@ if (-not (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue)) {
         param([string]$Class, [string]$Status)
         $devs = @(Get-WmiObject Win32_PnPEntity -ErrorAction SilentlyContinue)
         foreach ($d in $devs) {
-            if ($Class -and ([string]$d.PNPClass -ne $Class)) { continue }
+            # Section 110: Win32_PnPEntity.PNPClass exists only on
+            # Win8+; on Win7 it is empty and filtering on it dropped
+            # every device. Only filter when the property has a value.
+            if ($Class -and $d.PNPClass -and ([string]$d.PNPClass -ne $Class)) { continue }
             if ($Status -and ([string]$d.Status -ne $Status)) { continue }
             $obj = New-Object PSObject
             $obj | Add-Member NoteProperty FriendlyName ([string]$d.Name)
