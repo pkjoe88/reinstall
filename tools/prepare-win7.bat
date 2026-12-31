@@ -1,5 +1,7 @@
 @echo off
-chcp 65001 >nul
+REM Section 109: no chcp 65001. On Win7 cmd it breaks redirection
+REM and set /p (cannot write to specified device) and makes the log
+REM UTF-8 while the GUI reads cp950. This file is pure ASCII.
 REM prepare-and-reinstall.bat
 REM One-click prepare and reinstall for Windows 11 Enterprise LTSC 2024 (zh-TW, converted to IoTEnterpriseS in first-boot).
 REM Run this file as Administrator on the target machine. It runs the
@@ -37,7 +39,7 @@ REM it. Step 1b then copies the kit (and, if asked, the whole preserved
 REM drive) into DATA:\preserved-D\, because trans.sh deletes the preserved
 REM partition itself during the reinstall; only the files in DATA survive.
 REM
-REM This file is UTF-8 without BOM (chcp 65001 on line 2) with CRLF endings.
+REM This file is pure ASCII with CRLF endings, no BOM, no chcp.
 REM Chinese appears only in REM comments and prompt strings.
 REM
 REM Command-line arguments (2026-12-11, GUI): prepare-and-reinstall.bat [OS_SIZE] [Y|N] [Y|N]

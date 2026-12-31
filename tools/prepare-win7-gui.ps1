@@ -351,7 +351,10 @@ $btnStart.Add_Click({
     if ($radX86.Checked) { $arch = "x86" }
     $bootMode = "UEFI"
     if ($chkMbr.Checked) { $bootMode = "MBR" }
-    $psi.Arguments = "/k `"$script:batPath`" $os $preserve $whole $edition $arch $bootMode"
+    # Section 109: cmd /k needs the whole command wrapped in an
+    # extra pair of quotes or the arguments after the quoted .bat
+    # path are dropped and the .bat prompts for OS size again.
+    $psi.Arguments = '/k ""' + $script:batPath + '" ' + $os + ' ' + $preserve + ' ' + $whole + ' ' + $edition + ' ' + $arch + ' ' + $bootMode + '"'
     $psi.WorkingDirectory = $script:toolsDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $false
