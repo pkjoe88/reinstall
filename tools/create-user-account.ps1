@@ -97,6 +97,28 @@
 #
 # Log: C:\first-boot-automation\create-user-account.log
 # This script is pure ASCII with CRLF endings.
+#
+# Section 107 (Win7 / PowerShell 2.0): this file is shared by the
+# win7 and main branches (identical before this section). Win7
+# ships PS2.0 and has no Microsoft.PowerShell.LocalAccounts
+# module (Get/New/Set/Enable/Remove-LocalUser and friends are
+# Win10/Server 2016+), no Get-Content -Raw (PS3+), and its
+# .NET 3.5 has no [string]::IsNullOrWhiteSpace (.NET 4.0+), so
+# the whole script died on Win7 and no user account was created.
+# Fixes, behaviour-identical on Win10/11:
+#   - whole-file reads use [System.IO.File]::ReadAllText;
+#   - IsNullOrWhiteSpace uses the Test-IsNullOrWhiteSpace helper;
+#   - account operations go through wrappers that keep the
+#     LocalAccounts cmdlets when the module exists (main branch
+#     behaviour unchanged) and fall back to net.exe user /
+#     net.exe localgroup when it does not (Win7). The net.exe
+#     fallback omits FullName/Description (cosmetic only) and
+#     passes the password as a net.exe argument, so a password
+#     containing a double quote can still break it; the
+#     LocalAccounts path has no such limit.
+#   - self-delete uses $MyInvocation.MyCommand.Path instead of
+#     $PSCommandPath (PS3+; $null on PS2, so the script used to
+#     stay behind on Win7).
 
 # Account names (see header): from C:\create-user-account.conf when
 # present and valid, otherwise the defaults below.
@@ -112,6 +134,23 @@ $LogFile = Join-Path $LogDir "create-user-account.log"
 $WinlogonPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 
 $script:plainPassword = $null
+$script:ScriptPath = $MyInvocation.MyCommand.Path
+# Section 107: LocalAccounts module present = Win10/11 (original
+# path); absent = Win7 (net.exe fallback in the wrappers below).
+$script:UseLocalAccounts = $false
+try {
+    if ($null -ne (Get-Command Get-LocalUser -ErrorAction SilentlyContinue)) {
+        $script:UseLocalAccounts = $true
+    }
+} catch { }
+
+function Test-IsNullOrWhiteSpace {
+    # [string]::IsNullOrWhiteSpace is .NET 4.0+; Win7 PS2/.NET 3.5
+    # does not have it (section 107).
+    param([string]$Value)
+    if ($null -eq $Value) { return $true }
+    return ($Value.Trim().Length -eq 0)
+}
 
 function Write-Log {
     param([string]$Message)
@@ -129,7 +168,7 @@ function Get-PasswordFromValue {
     # a "Password" strip would leave "Administrator" behind. When
     # neither suffix is present the decoded text is used as-is.
     param([string]$Base64Value)
-    if ([string]::IsNullOrWhiteSpace($Base64Value)) { return $null }
+    if (Test-IsNullOrWhiteSpace -Value $Base64Value) { return $null }
     try {
         $bytes = [Convert]::FromBase64String($Base64Value.Trim())
         $text = [System.Text.Encoding]::Unicode.GetString($bytes)
@@ -190,11 +229,11 @@ function Get-PasswordFromPwFile {
     if (-not (Test-Path -LiteralPath $PwFilePath)) { return $null }
     $raw = $null
     try {
-        $raw = Get-Content -LiteralPath $PwFilePath -Raw -ErrorAction Stop
+        $raw = [System.IO.File]::ReadAllText($PwFilePath)
     } catch {
         $raw = $null
     }
-    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    if (Test-IsNullOrWhiteSpace -Value $raw) { return $null }
     return Get-PasswordFromValue -Base64Value $raw.Trim()
 }
 
@@ -225,7 +264,7 @@ function Get-RootPassword {
         Write-Log "create-user-account: Unattend.xml not found, cannot read password"
     } else {
         try {
-            [xml]$xml = Get-Content -Path $UnattendPath -Raw -Encoding utf8 -ErrorAction Stop
+            [xml]$xml = [System.IO.File]::ReadAllText($UnattendPath, [System.Text.Encoding]::UTF8)
         } catch {
             Write-Log ("create-user-account: cannot read Unattend.xml: {0}" -f $_.Exception.Message)
             $xml = $null
@@ -238,7 +277,7 @@ function Get-RootPassword {
             )
             foreach ($xp in $candidates) {
                 $value = Get-ValueText -XmlDoc $xml -XPath $xp
-                if ([string]::IsNullOrWhiteSpace($value)) { continue }
+                if (Test-IsNullOrWhiteSpace -Value $value) { continue }
                 $decoded = Get-PasswordFromValue -Base64Value $value
                 if ($null -ne $decoded) {
                     Write-Log ("create-user-account: password read from Unattend.xml ({0})" -f $decoded.Case)
@@ -254,20 +293,115 @@ function Get-RootPassword {
 
 function Test-UserInAdministrators {
     param([string]$Name)
-    try {
-        $members = Get-LocalGroupMember -Group "Administrators" -ErrorAction Stop
-    } catch {
+    if ($script:UseLocalAccounts) {
+        try {
+            $members = Get-LocalGroupMember -Group "Administrators" -ErrorAction Stop
+        } catch {
+            return $false
+        }
+        foreach ($m in $members) {
+            if (($m.Name -eq $Name) -or ($m.Name.EndsWith("\" + $Name))) { return $true }
+        }
         return $false
     }
-    foreach ($m in $members) {
-        if (($m.Name -eq $Name) -or ($m.Name.EndsWith("\" + $Name))) { return $true }
+    # Win7 fallback: parse "net localgroup Administrators"; member
+    # names are listed one per line after the dashed separator.
+    try {
+        $out = & net.exe localgroup Administrators 2>&1
+        if ($LASTEXITCODE -ne 0) { return $false }
+        $inMembers = $false
+        foreach ($line in $out) {
+            $s = ("{0}" -f $line).Trim()
+            if ($s -match "^-+$") { $inMembers = $true; continue }
+            if (-not $inMembers) { continue }
+            if (($s -eq $Name) -or ($s.EndsWith("\" + $Name))) { return $true }
+        }
+    } catch {
+        return $false
     }
     return $false
 }
 
+function Test-LocalAccountExists {
+    param([string]$Name)
+    if ($script:UseLocalAccounts) {
+        return ($null -ne (Get-LocalUser -Name $Name -ErrorAction SilentlyContinue))
+    }
+    & net.exe user $Name 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Add-AccountToAdministrators {
+    # Throws on failure, like Add-LocalGroupMember -ErrorAction Stop.
+    param([string]$Name)
+    if ($script:UseLocalAccounts) {
+        Add-LocalGroupMember -Group "Administrators" -Member $Name -ErrorAction Stop
+        return
+    }
+    & net.exe localgroup Administrators $Name /add 2>&1 | Out-Null
+    # 1378 = already a member; the caller re-tests membership.
+    if (($LASTEXITCODE -ne 0) -and ($LASTEXITCODE -ne 1378)) {
+        throw ("net localgroup Administrators {0} /add failed with exit code {1}" -f $Name, $LASTEXITCODE)
+    }
+}
+
+function New-PersonalAccount {
+    # Throws on failure, like New-LocalUser -ErrorAction Stop.
+    param([string]$Name, [string]$Password)
+    if ($script:UseLocalAccounts) {
+        $secure = $null
+        try {
+            $secure = ConvertTo-SecureString -String $Password -AsPlainText -Force
+            New-LocalUser -Name $Name -Password $secure -FullName $Name -Description "Personal account (RDP / daily use)" -ErrorAction Stop | Out-Null
+        } finally {
+            $secure = $null
+        }
+        return
+    }
+    & net.exe user $Name $Password /add /active:yes /expires:never 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ("net user {0} /add failed with exit code {1}" -f $Name, $LASTEXITCODE)
+    }
+}
+
+function Enable-AdministratorAccount {
+    # Set the built-in Administrator password and enable it (Phase
+    # A2). Throws on failure, like Set/Enable-LocalUser -ErrorAction
+    # Stop. The account name "Administrator" is the same assumption
+    # the LocalAccounts path already made.
+    param([string]$Password)
+    if ($script:UseLocalAccounts) {
+        $secureAdmin = ConvertTo-SecureString -String $Password -AsPlainText -Force
+        Set-LocalUser -Name Administrator -Password $secureAdmin -ErrorAction Stop
+        Enable-LocalUser -Name Administrator -ErrorAction Stop
+        return
+    }
+    & net.exe user Administrator $Password 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ("net user Administrator (set password) failed with exit code {0}" -f $LASTEXITCODE)
+    }
+    & net.exe user Administrator /active:yes 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ("net user Administrator /active:yes failed with exit code {0}" -f $LASTEXITCODE)
+    }
+}
+
+function Remove-LocalAccount {
+    # Throws on failure, like Remove-LocalUser -ErrorAction Stop.
+    param([string]$Name)
+    if ($script:UseLocalAccounts) {
+        Remove-LocalUser -Name $Name -ErrorAction Stop
+        return
+    }
+    & net.exe user $Name /delete 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw ("net user {0} /delete failed with exit code {1}" -f $Name, $LASTEXITCODE)
+    }
+}
+
 function Test-AccountNameValid {
     param([string]$Name)
-    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if (Test-IsNullOrWhiteSpace -Value $Name) { return $false }
     $Name = $Name.Trim()
     if ($Name.ToLowerInvariant() -eq "none") { return $false }
     # Same illegal set as reinstall.sh assert_username_valid:
@@ -449,21 +583,25 @@ try {
     }
 
     Read-AccountConfig
+    if ($script:UseLocalAccounts) {
+        Write-Log "create-user-account: LocalAccounts module found, using LocalAccounts cmdlets (section 107)"
+    } else {
+        Write-Log "create-user-account: no LocalAccounts module (Win7/PS2), using net.exe fallback (section 107)"
+    }
     $sameName = ($AccountName.ToLowerInvariant() -eq $RootAccountName.ToLowerInvariant())
     $sshIsBuiltinAdmin = ($RootAccountName.ToLowerInvariant() -eq "administrator")
     Write-Log ("create-user-account: start (account={0}, ssh account={1}, switch auto-logon, delete ssh account)" -f $AccountName, $RootAccountName)
 
     # ---- Phase A: make sure the RDP account exists and is in Administrators ----
     $userReady = $false
-    $existing = Get-LocalUser -Name $AccountName -ErrorAction SilentlyContinue
-    if ($null -ne $existing) {
+    if (Test-LocalAccountExists -Name $AccountName) {
         Write-Log "create-user-account: account $AccountName already exists"
         if (Test-UserInAdministrators -Name $AccountName) {
             Write-Log "create-user-account: account $AccountName already in Administrators"
             $userReady = $true
         } else {
             try {
-                Add-LocalGroupMember -Group "Administrators" -Member $AccountName -ErrorAction Stop
+                Add-AccountToAdministrators -Name $AccountName
                 if (Test-UserInAdministrators -Name $AccountName) {
                     Write-Log "create-user-account: account $AccountName added to Administrators"
                     $userReady = $true
@@ -479,19 +617,15 @@ try {
         if ($null -eq $pw) {
             Write-Log "create-user-account: no password available, cannot create account, will not delete ssh account"
         } else {
-            $secure = $null
             try {
-                $secure = ConvertTo-SecureString -String $pw -AsPlainText -Force
-                New-LocalUser -Name $AccountName -Password $secure -FullName $AccountName -Description "Personal account (RDP / daily use)" -ErrorAction Stop | Out-Null
+                New-PersonalAccount -Name $AccountName -Password $pw
                 Write-Log "create-user-account: account $AccountName created"
             } catch {
                 Write-Log ("create-user-account: failed to create account {0}: {1}" -f $AccountName, $_.Exception.Message)
-            } finally {
-                $secure = $null
             }
-            if ($null -ne (Get-LocalUser -Name $AccountName -ErrorAction SilentlyContinue)) {
+            if (Test-LocalAccountExists -Name $AccountName) {
                 try {
-                    Add-LocalGroupMember -Group "Administrators" -Member $AccountName -ErrorAction Stop
+                    Add-AccountToAdministrators -Name $AccountName
                     if (Test-UserInAdministrators -Name $AccountName) {
                         Write-Log "create-user-account: account $AccountName added to Administrators"
                         $userReady = $true
@@ -519,9 +653,7 @@ try {
             Write-Log "create-user-account: no password available, cannot enable Administrator for RDP"
         } else {
             try {
-                $secureAdmin = ConvertTo-SecureString -String $pwAdmin -AsPlainText -Force
-                Set-LocalUser -Name Administrator -Password $secureAdmin -ErrorAction Stop
-                Enable-LocalUser -Name Administrator -ErrorAction Stop
+                Enable-AdministratorAccount -Password $pwAdmin
                 Write-Log "create-user-account: Administrator enabled with the same password for RDP during installation (section 54)"
             } catch {
                 Write-Log ("create-user-account: WARNING: could not enable Administrator: {0}" -f $_.Exception.Message)
@@ -632,8 +764,7 @@ try {
         # deleted (and it is the backup account), so leave it alone.
         Write-Log "create-user-account: SSH account is the built-in Administrator, leaving it alone"
     } else {
-        $rootExisting = Get-LocalUser -Name $RootAccountName -ErrorAction SilentlyContinue
-        if ($null -eq $rootExisting) {
+        if (-not (Test-LocalAccountExists -Name $RootAccountName)) {
             Write-Log ("create-user-account: ssh account {0} does not exist, nothing to delete" -f $RootAccountName)
         } else {
             # Final re-check right before the irreversible step.
@@ -641,8 +772,8 @@ try {
                 Write-Log ("create-user-account: {0} no longer in Administrators, will not delete ssh account" -f $AccountName)
             } else {
                 try {
-                    Remove-LocalUser -Name $RootAccountName -ErrorAction Stop
-                    if ($null -eq (Get-LocalUser -Name $RootAccountName -ErrorAction SilentlyContinue)) {
+                    Remove-LocalAccount -Name $RootAccountName
+                    if (-not (Test-LocalAccountExists -Name $RootAccountName)) {
                         Write-Log ("create-user-account: ssh account {0} deleted" -f $RootAccountName)
                     } else {
                         Write-Log ("create-user-account: ssh account {0} delete reported success but account still exists" -f $RootAccountName)
@@ -670,7 +801,7 @@ try {
             Remove-Item -LiteralPath $PwFilePath -Force -ErrorAction SilentlyContinue
         }
     }
-    if ($PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
-        Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+    if ($script:ScriptPath -and (Test-Path -LiteralPath $script:ScriptPath)) {
+        Remove-Item -LiteralPath $script:ScriptPath -Force -ErrorAction SilentlyContinue
     }
 }

@@ -968,3 +968,9 @@ fork 版若行為異常，直接跑上游原版的 `reinstall.bat`
 - 修法：first-boot 建 MYDATA 前 Resolve-DriveLetterD——D: 若不是 OS 碟上的 MYDATA，把它移到下一個可用字母（E-Z，避開使用中含 DATA 當下代號），只改代號不動資料、log 明寫哪顆碟哪個分區 D->X；主線用 Set-Partition -NewDriveLetter，Win7 無 Storage module 用 diskpart remove/assign letter。MYDATA 建後驗證代號 D、標籤 MYDATA、在 OS 碟，失敗 log 警告。MAS/dControl/close-rdp/HEU 放置前加驗 D 標籤必須 MYDATA，防放錯碟。
 - prepare build-data-partition 新增 Write-LetterMap：開始與每次刪分區後 log 全部代號對應碟/分區/標籤，代號遞補看得見。
 - 未真機驗。
+
+## §107 create-user-account.ps1 同步 Win7/PS2 相容修復（2026-12-30，main 分支）
+
+- §105/§106 為 win7 分支 only，不進 main；本節只同步共用檔 tools/create-user-account.ps1（原與 win7 分支同一版，同 SHA 77de1862）。
+- Win7 靜態審計發現此檔在 Win7/PS2.0 整支失效（LocalAccounts 模組、Get-Content -Raw、[string]::IsNullOrWhiteSpace 皆不存在）。修法：Get-Command Get-LocalUser 偵測模組，有模組走原 LocalAccounts 路徑（Win10/11 主線行為不變），無模組走 net.exe user/localgroup 等價路徑；-Raw 改 [System.IO.File]::ReadAllText、IsNullOrWhiteSpace 改 helper、$PSCommandPath 改 $MyInvocation.MyCommand.Path，全版本等價。細節見 win7 分支 CHANGES §107。
+- 未真機驗（主線下一輪順帶驗 log 應見 LocalAccounts module found）；Win7 路徑明天重跑驗。
