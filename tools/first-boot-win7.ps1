@@ -4,6 +4,11 @@
 # Disk work goes through diskpart + WMI. Stages resume across
 # reboots via a scheduled task, same pattern as first-boot-setup.ps1.
 # Stages: TLS -> MUI -> DRIVER -> UPDATE -> DONE. Pure ASCII, CRLF.
+# Section 113: LINE logon instruction splits by edition (Home
+# Premium has no RDP host: physical screen only); DONE LINE is
+# sent AFTER the disk stage (D: MYDATA / HEU / hide DATA) and
+# reports its result; C:\create-user-account.pw is deleted by an
+# on-logon cleanup task (Win7 has no first-boot-logon).
 # Section 100: UPDATE installs the official Microsoft chain in
 # DATA\win7\updates (to Jan 2020 KB4534310) one package per
 # reboot-resume step; failures log and never block DONE.
@@ -47,6 +52,33 @@ function Get-DataDrive {
         Select-Object -First 1
     if ($null -eq $v -or [string]::IsNullOrEmpty($v.DriveLetter)) { return $null }
     return $v.DriveLetter.TrimEnd(":")
+}
+function Get-EditionId {
+    try {
+        $v = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -Name EditionID -ErrorAction Stop).EditionID
+        if (-not [string]::IsNullOrEmpty($v)) { return $v }
+    } catch { }
+    return "unknown"
+}
+function Get-LogonInstruction {
+    # Section 113: Starter/HomeBasic/HomePremium cannot host RDP.
+    param([string]$Account)
+    $ed = Get-EditionId
+    if (@("Starter","HomeBasic","HomePremium") -contains $ed) {
+        return ("Please log in once as {0} on the physical screen (this edition has no RDP host) to finish setup." -f $Account)
+    }
+    return ("Please RDP log in once as {0} to finish setup." -f $Account)
+}
+function Register-PwCleanupTask {
+    # Section 113: .pw must survive until first logon (LSA secret
+    # re-store source on mainline; Win7 runs no first-boot-logon,
+    # so nothing deleted it and the password file stayed forever).
+    # Delete it at next logon, then delete this task.
+    $pw = "$env:SystemDrive\create-user-account.pw"
+    if (-not (Test-Path $pw)) { Write-Log "[DONE] No create-user-account.pw; cleanup task not needed."; return }
+    $cmd = 'cmd /c del /f /q "C:\create-user-account.pw" & schtasks /delete /tn FirstBootWin7PwCleanup /f'
+    & schtasks.exe /create /tn "FirstBootWin7PwCleanup" /tr $cmd /sc onlogon /ru SYSTEM /rl HIGHEST /f 2>&1 | Out-Null
+    Write-Log ("[DONE] create-user-account.pw cleanup task registered for next logon (schtasks exit {0})." -f $LASTEXITCODE)
 }
 function Invoke-Diskpart {
     param([string[]]$Lines)
@@ -136,7 +168,7 @@ function Invoke-MuiStage {
     # Early LINE now that TLS 1.2 is live (WinPE-done equivalent).
     $marker = Join-Path $StateDir "early-line-sent.txt"
     if (-not (Test-Path $marker)) {
-        $sent = Send-LineNotify -Text ("Reinstall: Win7 first-boot started, {0} ({1}). Please RDP log in once as Administrator." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"))
+        $sent = Send-LineNotify -Text ("Reinstall: Win7 first-boot started, {0} ({1}). {2}" -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), (Get-LogonInstruction "Administrator"))
         if ($sent) { Set-Content -Path $marker -Value "sent" -Encoding ascii }
     }
     $drive = Get-DataDrive
@@ -313,12 +345,12 @@ function Install-HeuCopy {
     # block DONE. No Expand-Archive on Win7; Shell.Application
     # COM unzip (same as Install-MasSpareCopy).
     $drive = Get-DataDrive
-    if ($null -eq $drive) { Write-Log "[HEU] No REINSTALL-DATA; skipped."; return }
+    if ($null -eq $drive) { Write-Log "[HEU] No REINSTALL-DATA; skipped."; return "HEU: skipped (no DATA)" }
     $zip = ("{0}:\cache\HEU_KMS_Activator.zip" -f $drive)
-    if (-not (Test-Path $zip)) { Write-Log "[HEU] No cached zip; skipped."; return }
+    if (-not (Test-Path $zip)) { Write-Log "[HEU] No cached zip; skipped."; return "HEU: skipped (no cached zip)" }
     $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
-    if ($null -eq $dVol) { Write-Log "[HEU] No D: volume (MYDATA not created); skipped."; return }
-    if ($dVol.Label -ne "MYDATA") { Write-Log ("[HEU] WARNING: D: label is '{0}', not MYDATA (section 104); skipped." -f $dVol.Label); return }
+    if ($null -eq $dVol) { Write-Log "[HEU] No D: volume (MYDATA not created); skipped."; return "HEU: FAILED (no D: MYDATA)" }
+    if ($dVol.Label -ne "MYDATA") { Write-Log ("[HEU] WARNING: D: label is '{0}', not MYDATA (section 104); skipped." -f $dVol.Label); return "HEU: FAILED (D: is not MYDATA)" }
     $dest = "D:\HEU_KMS_Activator"
     $stage = "C:\.heu-staging"
     try {
@@ -356,46 +388,24 @@ function Install-HeuCopy {
         Get-ChildItem $stage -Force | ForEach-Object { Move-Item $_.FullName $dest -Force }
         Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
         Write-Log ("[HEU] Copy placed at {0} ({1} verified, not executed)." -f $dest, $exe.Name)
+        return "HEU: placed at D:\HEU_KMS_Activator (not executed)"
     } catch {
         Write-Log ("[HEU] WARNING: {0}" -f $_.Exception.Message)
         try { if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue } } catch { }
+        return ("HEU: FAILED ({0})" -f $_.Exception.Message)
     }
 }
 function Invoke-DoneStage {
+    # Section 113: disk stage FIRST, DONE LINE after it. The old
+    # order sent DONE before D: MYDATA / HEU / hide DATA, so a
+    # disk-stage failure was never reported. LINE still goes out
+    # before line-notify.json is deleted and DATA is hidden.
     Write-Log "[DONE] Win7 first-boot automation finished."
     & schtasks.exe /delete /tn $TaskName /f 2>&1 | Out-Null
-    $os = Get-WmiObject Win32_OperatingSystem
-    $edition = $os.Caption
-    $act = "Activation: unknown"
+    Register-PwCleanupTask
+    $diskResult = "D: MYDATA unknown"
+    $heuResult = "HEU: not attempted"
     try {
-        $prod = Get-WmiObject SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL" |
-            Select-Object -First 1
-        if ($null -ne $prod) {
-            if ($prod.LicenseStatus -eq 1) { $act = "Activation: licensed" }
-            else { $act = ("Activation: status {0}" -f $prod.LicenseStatus) }
-        }
-    } catch { }
-    $updResult = "update: unknown"
-    $updFile = Join-Path $StateDir "update-result.txt"
-    if (Test-Path $updFile) {
-        try { $updResult = ("update: {0}" -f ([System.IO.File]::ReadAllText($updFile)).Trim()) } catch { }
-    }
-    [void](Send-LineNotify -Text ("Reinstall done: {0} Win7 first-boot DONE ({1}). Edition: {2}. {3}. {4}. Please RDP log in once as user to finish setup." -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $edition, $act, $updResult))
-    # Section 86 rule: token file must not stay on DATA.
-    $drive = Get-DataDrive
-    if ($null -ne $drive) {
-        $cfg = ("{0}:\line-notify.json" -f $drive)
-        if (Test-Path $cfg) {
-            Remove-Item $cfg -Force -ErrorAction SilentlyContinue
-            Write-Log "[DONE] line-notify.json deleted from DATA."
-        }
-        try { Copy-Item $LogFile ("{0}:\first-boot-win7.log" -f $drive) -Force } catch { }
-    }
-    # Delete installer partition (label inst_*), create D: MYDATA
-    # in the middle free space, hide DATA by removing its letter.
-    # All via diskpart; partition numbers come from WMI, not guesses.
-    try {
-        $sysDisk = (Get-WmiObject Win32_LogicalDisk -Filter "DeviceID='C:'").PSComputerName
         $cPart = Get-WmiObject -Query "ASSOCIATORS OF {Win32_LogicalDisk.DeviceID='C:'} WHERE AssocClass=Win32_LogicalDiskToPartition" |
             Select-Object -First 1
         $diskNum = $cPart.DiskIndex
@@ -416,6 +426,7 @@ function Invoke-DoneStage {
         $dVol = Get-WmiObject Win32_Volume -Filter "DriveLetter='D:'" -ErrorAction SilentlyContinue
         if (($null -ne $dVol) -and ($dVol.Label -eq "MYDATA")) {
             Write-Log "[DONE] D: MYDATA already exists; creation skipped."
+            $diskResult = "D: MYDATA ok (already existed)"
         } elseif ($null -eq $dVol) {
             [void](Invoke-Diskpart @(
                 ("select disk {0}" -f $diskNum),
@@ -428,18 +439,50 @@ function Invoke-DoneStage {
                 Select-Object -First 1
             if (($null -ne $verifyVol) -and ($verifyVol.Label -eq "MYDATA") -and ($null -ne $verifyPart) -and ($verifyPart.DiskIndex -eq $diskNum)) {
                 Write-Log ("[DONE] Section 104 verified: D: MYDATA is on OS disk {0}." -f $diskNum)
+                $diskResult = "D: MYDATA ok (created, verified on OS disk)"
             } else {
                 Write-Log "[DONE] WARNING: Section 104 verify failed: D: is not MYDATA on the OS disk."
+                $diskResult = "D: MYDATA FAILED (verify failed, check disk layout)"
             }
+        } else {
+            $diskResult = ("D: MYDATA FAILED (D: label is '{0}')" -f $dVol.Label)
+            Write-Log ("[DONE] WARNING: {0}" -f $diskResult)
         }
         # Section 101: HEU copy to D: while DATA still has a letter.
-        try { Install-HeuCopy } catch { Write-Log ("[HEU] WARNING: {0}" -f $_.Exception.Message) }
-        $drive2 = Get-DataDrive
-        if ($null -ne $drive2) {
-            [void](Invoke-Diskpart @("select volume {0}" -f $drive2), "remove letter={0}" -f $drive2)
-            Write-Log "[DONE] REINSTALL-DATA letter removed (hidden)."
+        try { $heuResult = Install-HeuCopy } catch { $heuResult = ("HEU: FAILED ({0})" -f $_.Exception.Message); Write-Log ("[HEU] WARNING: {0}" -f $_.Exception.Message) }
+    } catch {
+        Write-Log ("[DONE] WARNING: disk stage failed: {0}" -f $_.Exception.Message)
+        $diskResult = ("disk stage FAILED ({0})" -f $_.Exception.Message)
+    }
+    $os = Get-WmiObject Win32_OperatingSystem
+    $edition = $os.Caption
+    $act = "Activation: unknown"
+    try {
+        $prod = Get-WmiObject SoftwareLicensingProduct -Filter "PartialProductKey IS NOT NULL" |
+            Select-Object -First 1
+        if ($null -ne $prod) {
+            if ($prod.LicenseStatus -eq 1) { $act = "Activation: licensed" }
+            else { $act = ("Activation: status {0}" -f $prod.LicenseStatus) }
         }
-    } catch { Write-Log ("[DONE] WARNING: disk stage failed: {0}" -f $_.Exception.Message) }
+    } catch { }
+    $updResult = "update: unknown"
+    $updFile = Join-Path $StateDir "update-result.txt"
+    if (Test-Path $updFile) {
+        try { $updResult = ("update: {0}" -f ([System.IO.File]::ReadAllText($updFile)).Trim()) } catch { }
+    }
+    [void](Send-LineNotify -Text ("Reinstall done: {0} Win7 first-boot DONE ({1}). Edition: {2}. {3}. {4}. {5}. {6}. {7}" -f $env:COMPUTERNAME, (Get-Date -Format "yyyy-MM-dd HH:mm"), $edition, $act, $updResult, $diskResult, $heuResult, (Get-LogonInstruction "user")))
+    # Section 86 rule: token file must not stay on DATA.
+    $drive = Get-DataDrive
+    if ($null -ne $drive) {
+        try { Copy-Item $LogFile ("{0}:\first-boot-win7.log" -f $drive) -Force } catch { }
+        $cfg = ("{0}:\line-notify.json" -f $drive)
+        if (Test-Path $cfg) {
+            Remove-Item $cfg -Force -ErrorAction SilentlyContinue
+            Write-Log "[DONE] line-notify.json deleted from DATA."
+        }
+        [void](Invoke-Diskpart @(("select volume {0}" -f $drive), ("remove letter={0}" -f $drive)))
+        Write-Log "[DONE] REINSTALL-DATA letter removed (hidden)."
+    }
     Set-State "DONE"
 }
 

@@ -9073,8 +9073,26 @@ EOF
     # ltsc 2021 n，有 ei.cfg，填空白 key 报错 Windows Cannot find Microsoft software license terms
     # 评估版 iso ei.cfg 有 EVAL 字样，填空白 key 报错 Windows Cannot find Microsoft software license terms
 
-    # key
-    if [ "$product_ver" = vista ]; then
+    # Section 113 (Win7): OOBE product-key page must not wait for
+    # input. With ei.cfg present the old code deleted the key line
+    # and OOBE stopped at the key page (VM baseline needed a manual
+    # Skip; on a remote box with no USB2 keyboard that is a hang).
+    # For nt 6.1 insert the edition's public generic/default key
+    # (install-only, does not activate; Professional/Enterprise use
+    # the Microsoft-published GVLK) plus WillShowUI Never.
+    if [ "$nt_ver" = 6.1 ]; then
+        case "$(printf '%s' "$image_name" | tr '[:upper:]' '[:lower:]')" in
+            *homepremium*|*"home premium"*) win7_key=RHPQ2-RMFJH-74XYM-BH4JX-XM76F ;;
+            *professional*) win7_key=FJ82H-XT6CR-J8D7P-XQJJ2-GPDD4 ;;
+            *enterprise*) win7_key=33PXH-7Y6KF-2VJC9-XBBR8-HVTHH ;;
+            *ultimate*) win7_key=D4F6K-QK3RD-TMVMJ-BBMRX-3MBMV ;;
+            *) win7_key= ;;
+        esac
+        sed -i "s/%key%/$win7_key/" /tmp/autounattend.xml
+        if ! grep -q "<WillShowUI>" /tmp/autounattend.xml; then
+            sed -i "s|</ProductKey>|<WillShowUI>Never</WillShowUI></ProductKey>|" /tmp/autounattend.xml
+        fi
+    elif [ "$product_ver" = vista ]; then
         # vista 无人值守安装需要密钥，密钥可与 edition 不一致
         # https://learn.microsoft.com/en-us/windows-server/get-started/kms-client-activation-keys
         # 从镜像获取默认密钥
