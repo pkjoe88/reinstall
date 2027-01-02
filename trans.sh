@@ -8991,12 +8991,14 @@ EOF
 
     # 修改应答文件
     apk add xmlstarlet
-    # 断点续装：应答文件已存在且为合法 XML 时跳过下载
-    if [ -s /tmp/autounattend.xml ] && xmlstarlet val --well-formed /tmp/autounattend.xml >/dev/null 2>&1; then
-        info "windows.xml already exists, skip download"
-    else
-        download $confhome/windows.xml /tmp/autounattend.xml
-    fi
+    # Section 114: always fetch a fresh windows.xml. The old
+    # resume logic reused /tmp/autounattend.xml when present;
+    # on the 2027-01-01 real-machine round that file was a
+    # stale pre-Section-106 copy (HideOEMRegistrationScreen
+    # still present, no ComputerName/TimeZone), so OOBE died
+    # with the same component error Section 106 had fixed.
+    rm -f /tmp/autounattend.xml
+    download $confhome/windows.xml /tmp/autounattend.xml
     locale=$(get_selected_image_prop 'Default Language')
     use_default_rdp_port=$(is_need_change_rdp_port && echo false || echo true)
 
@@ -9066,6 +9068,17 @@ EOF
         if ! grep -q "<NetworkLocation>" /tmp/autounattend.xml; then
             sed -i "s|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>|<HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>\\n                <NetworkLocation>Work</NetworkLocation>|" /tmp/autounattend.xml
         fi
+        # Section 114 gate: prove the Win7 fixes are in the file
+        # that will be installed, before any destructive step
+        # downstream. A stale answer file must stop here, not
+        # at OOBE with dead keyboard/mouse.
+        if grep -q "HideOEMRegistrationScreen" /tmp/autounattend.xml; then
+            error_and_exit "Section 114: HideOEMRegistrationScreen still in autounattend.xml for Win7, aborting before install"
+        fi
+        if ! grep -q "<NetworkLocation>Work</NetworkLocation>" /tmp/autounattend.xml; then
+            error_and_exit "Section 114: NetworkLocation missing in autounattend.xml for Win7, aborting before install"
+        fi
+        info "Section 114: Win7 answer file verified (no HideOEMRegistrationScreen, NetworkLocation present)"
     fi
 
     # 2012 r2，删除 key 字段，报错 Windows cannot read the <ProductKey> setting from the unattend answer file，即使创建 ei.cfg
